@@ -1,0 +1,7 @@
+/build/
+*.exe
+*.log
+*.jsonl
+phone.json
+status.json
+__pycache__/

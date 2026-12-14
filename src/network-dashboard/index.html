@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Network Dashboard</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+</head><body>
+<header><div class="wrap bar"><div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12v2M6 8v10M10 3v18M14 6v12M18 10v5M22 11v2"/></svg>Network Dashboard</div>
+<div class="tools"><div id="live"><span id="live-label">Connecting</span><time id="stamp"></time></div>
+<button id="theme" type="button" aria-label="Switch to light mode">
+<svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+<svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></svg>
+</button></div></div></header>
+<main class="wrap">
+<div class="intro"><h1>Network overview</h1><div class="route">Default route <strong id="route">Checking…</strong></div></div>
+<div class="grid">
+<section class="traffic">
+<div class="bar"><h2>Live traffic</h2><div class="tabs" role="group" aria-label="Traffic direction">
+<button data-direction="down" aria-pressed="true">Download</button><button data-direction="up" aria-pressed="false">Upload</button></div></div>
+<div class="numbers"><div><span>↓ Download</span><strong id="total-down">—</strong></div><div><span>↑ Upload</span><strong id="total-up">—</strong></div></div>
+<div class="bar meta"><span id="combined-status">Checking</span><span>Last 5 min · Mbps</span></div>
+<canvas id="chart" role="img" aria-label="Traffic over five minutes"></canvas>
+<div class="legend"><span>Combined</span><span id="wifi-key"></span><span id="cell-key"></span></div>
+</section>
+<div class="links">
+<section class="wifi">
+<div class="bar"><div class="kind"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 8Q12 -1 22 8M5.5 12Q12 6 18.5 12M9 16Q12 13 15 16M12 20h.01"/></svg>Wi-Fi</div><span class="status" id="wifi-status">Checking</span></div>
+<h2 id="wifi-name">Checking…</h2>
+<div class="rates"><div>↓ <strong id="wifi-down">—</strong></div><div>↑ <strong id="wifi-up">—</strong></div></div>
+<dl class="quality" aria-label="Internet quality" id="wifi-quality">
+<div><dt>Ping</dt><dd id="wifi-ping">—</dd></div>
+<div><dt>Jitter</dt><dd id="wifi-jitter">—</dd></div>
+<div><dt>Packet loss</dt><dd id="wifi-loss">—</dd></div>
+</dl>
+<div class="echo" id="wifi-echo">Waiting for pings</div>
+<p id="wifi-probe"></p>
+<div class="test-row"><button data-test="wifi" disabled>Test speed</button><span id="wifi-test" role="status">5.5 MB · Cloudflare</span></div>
+</section>
+<section class="cell">
+<div class="bar"><div class="kind"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 18h4"/></svg><span id="transport">Phone tethering</span></div><span class="status" id="cell-status">Checking</span></div>
+<h2 id="cell-name">Checking…</h2>
+<div class="rates"><div>↓ <strong id="cell-down">—</strong></div><div>↑ <strong id="cell-up">—</strong></div></div>
+<dl class="quality" aria-label="Internet quality" id="cell-quality">
+<div><dt>Ping</dt><dd id="cell-ping">—</dd></div>
+<div><dt>Jitter</dt><dd id="cell-jitter">—</dd></div>
+<div><dt>Packet loss</dt><dd id="cell-loss">—</dd></div>
+</dl>
+<div class="echo" id="cell-echo">Waiting for pings</div>
+<p id="cell-probe"></p>
+<div class="test-row"><button data-test="cell" disabled>Test speed</button><span id="cell-test" role="status">350 kB · Mobile data</span></div>
+</section></div>
+<section class="modes"><h2>Connection modes</h2>
+<div class="row"><span>Automatic switching <small>Windows routing</small></span><span id="switch-mode">Checking</span></div><div class="row"><span>Adaptive Browser <small>Per-connection fallback</small></span><span id="adaptive-mode">Checking</span></div><div class="row"><span>net-merge <small>Load balancing</small></span><span id="netmerge-mode">Checking</span></div><div class="row"><span>Speedify <small>Bonding tunnel</small></span><span id="speedify-mode">Checking</span></div>
+<p>Live rates include other apps and network overhead. Each Cloudflare test measures one download and upload, including connection setup. Actual data use can exceed the file sizes shown.</p></section>
+<section class="history"><h2>Switch history</h2><ul id="events"></ul>
+<div class="row"><span id="usage-label">Phone data observed</span><strong id="usage">—</strong></div></section>
+</div></main></body></html>

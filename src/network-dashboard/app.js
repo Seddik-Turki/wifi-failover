@@ -1,0 +1,304 @@
+const byId = id => document.getElementById(id);
+const labels = {wifi: "Wi-Fi", cell: "Phone", other: "Another adapter"};
+const colors = {wifi: "#92baff", cell: "#ffc585", total: "#77f0cb"};
+const localTime = new Intl.DateTimeFormat([], {timeZone: "Africa/Tunis", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+const eventTime = new Intl.DateTimeFormat([], {timeZone: "Africa/Tunis", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
+let direction = "down";
+let current;
+let testing = false;
+const tests = {};
+const testButtons = [...document.querySelectorAll("[data-test]")];
+const identity = (k,info) => k === "wifi" ? info?.name : info?.transport;
+function displayTests() {
+  for (const button of testButtons) {
+    const k = button.dataset.test, info = current?.links?.[k], test = tests[k];
+    const same = test && test.id === identity(k,info);
+    const status = byId(k+"-test");
+    const size = k==="wifi" ? "5.5 MB" : "350 kB";
+    button.disabled = testing || !info?.connected || !fresh(current.sampledAt,18000);
+    button.textContent = same && test.pending ? "Testing…" : "Test speed";
+    button.title = "Cloudflare download and upload · " + size + " plus overhead";
+    status.textContent = same ? test.text : size + (k==="wifi" ? " · Cloudflare" : " · Mobile data");
+    status.title = same ? test.detail || "" : button.title;
+  }
+}
+for (const button of testButtons) {
+  button.addEventListener("click",async () => {
+    if (testing) return;
+    const key=button.dataset.test, info=current.links[key], id=identity(key,info);
+    const result=tests[key]={id,pending:true,text:"Measuring download and upload…"};
+    testing=true;
+    displayTests();
+    try {
+      const url="/test/"+(key==="wifi" ? "wifi" : info.transport);
+      const response=await fetch(url,{method:"POST",headers:{"X-Network-Test":"manual"},signal:AbortSignal.timeout(50000)});
+      if(!response.ok)throw new Error();
+      const test=await response.json();
+      const fmt=v=>v ? v.mbps.toFixed(2) : "—";
+      result.text=test.error || (!test.down && !test.up ? "Test failed · Try again" :
+        "↓ "+fmt(test.down)+"   ↑ "+fmt(test.up)+" Mbps · "+eventTime.format(new Date(test.at)));
+      result.detail=[test.down,test.up].map((v,i)=>(i?"Upload":"Download")+" · "+(v ? v.bytes.toLocaleString()+" bytes in "+v.seconds.toFixed(3)+" s" : "unavailable")).join("\n");
+    } catch {result.text="Test unavailable · Try again";}
+    finally {result.pending=false;testing=false;displayTests();}
+  });
+}
+
+const clock = value => value ? (Date.now()-Date.parse(value)>86400000 ? new Date(value).toLocaleDateString("en-GB",{day:"numeric",month:"short"}) : localTime.format(new Date(value))) : "—";
+const fresh = (value, limit) => value && Date.now() - Date.parse(value) < limit;
+
+function setStatus(id, label, active = false) {
+  const element = byId(id);
+  element.textContent = label;
+  element.classList.toggle("active", active);
+}
+
+function rate(id, value, bytes, seconds) {
+  const element = byId(id);
+  const scale = value > 0 && value < 0.1 ? (value < .001 ? 1e6 : 1000) : 1;
+  element.textContent = value == null ? "—" : (value*scale).toFixed(2);
+  element.title = value == null ? "Waiting for a complete reading" :
+    value.toFixed(6)+" Mbps"+(seconds ? " · "+bytes.toLocaleString()+" bytes in "+seconds.toFixed(3)+" s" : "");
+  if (value != null) {
+    const unit = document.createElement("small");
+    unit.textContent = scale===1 ? "Mbps" : scale===1000 ? "kbps" : "bps";
+    element.append(unit);
+  }
+}
+
+function volume(bytes) {
+  if (bytes == null) return "—";
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(2)} MB`;
+  return `${(bytes / 1e3).toFixed(1)} kB`;
+}
+
+function drawChart() {
+  const graph = byId("chart");
+  const bounds = graph.getBoundingClientRect();
+  if (!bounds.width) return;
+  const scale = window.devicePixelRatio || 1;
+  graph.width = Math.round(bounds.width * scale);
+  graph.height = Math.round(bounds.height * scale);
+  const ctx = graph.getContext("2d");
+  ctx.scale(scale, scale);
+  const width = bounds.width;
+  const height = bounds.height;
+  const left = 39, right = width - 10, top = 10, bottom = height - 25;
+  const ending = Date.now();
+  const oldest = Date.parse(current?.history?.[0]?.t) || ending;
+  const minutes = Math.min(5, Math.max(1, Math.ceil((ending - oldest)/60000)));
+  const beginning = ending - minutes * 60000;
+  document.querySelector(".meta span:last-child").textContent = "Last " + minutes + " min · Mbps";
+  const points = (current?.history || []).filter(row => Date.parse(row.t) >= beginning);
+  const maxRate = Math.max(0.1, ...points.map(row => row.total?.[direction] ?? 0));
+  const magnitude = 10 ** Math.floor(Math.log10(maxRate));
+  const ceiling = Math.ceil(maxRate / magnitude) * magnitude;
+  const timeX = stamp => left + (Date.parse(stamp) - beginning) / (ending - beginning) * (right - left);
+  const rateY = value => bottom - (value / ceiling) * (bottom - top);
+  ctx.lineWidth = 1;
+  ctx.font = '11px "Segoe UI", sans-serif';
+  ctx.fillStyle = "#aec4be";
+  for (let level = 0; level <= 4; level++) {
+    const value = ceiling * level / 4;
+    const y = rateY(value);
+    ctx.strokeStyle = "#2a403e";
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillText(Number(value.toFixed(2)).toString(), left - 7, y + 4);
+  }
+  const steps = width < 550 ? 2 : minutes === 5 ? 5 : 4;
+  for (let index = 0; index <= steps; index++) {
+    const x = left + index * (right - left) / steps;
+    const seconds = minutes * 60 * (steps - index) / steps;
+    ctx.textAlign = index === steps ? "right" : "center";
+    ctx.fillText(!seconds ? "Now" : seconds%60 ? seconds+"s ago" : seconds/60+"m ago", x, height - 5);
+  }
+  for (const link of ["total", "wifi", "cell"]) {
+    const fill = ctx.createLinearGradient(0, top, 0, bottom);
+    fill.addColorStop(0, "#77f0cb55");
+    fill.addColorStop(1, "#77f0cb03");
+    ctx.strokeStyle = colors[link];
+    ctx.lineWidth = link === "total" ? 3 : 1.7;
+    ctx.lineJoin = "round";
+    ctx.setLineDash(link === "wifi" ? [5, 5] : []);
+    let start, last;
+    function finish() {
+      if (!last) return;
+      ctx.stroke();
+      if (link === "total") {
+        ctx.lineTo(last.x, bottom);
+        ctx.lineTo(start, bottom);
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(last.x,last.y,link==="total" ? 4 : 2,0,2*Math.PI);
+      ctx.fillStyle = colors[link];
+      ctx.fill();
+      last = null;
+    }
+    for (const point of points) {
+      const speed = point[link]?.[direction];
+      const t = Date.parse(point.t);
+      if (last && t-last.t>18000) finish();
+      if (speed == null) { finish(); continue; }
+      const x = Math.min(timeX(point.t), right), y = rateY(speed);
+      if (!last) { start = x; ctx.beginPath(); ctx.moveTo(x,y); }
+      else ctx.lineTo(x,y);
+      last = {x,y,t};
+    }
+    finish();
+  }
+  if (!points.some(p => p.total?.[direction] != null)) {
+    ctx.fillStyle = "#aec4be";
+    ctx.textAlign = "center";
+    ctx.fillText("Waiting for traffic samples…", (right + left) / 2, height / 2);
+  }
+}
+
+function showQuality(link, quality) {
+  const count = quality?.samples ?? 0;
+  const ms = (v, digits) => v == null ? "—" : v.toFixed(digits) + " ms";
+  byId(link+"-ping").textContent = ms(quality?.ping, 0);
+  byId(link+"-jitter").textContent = ms(quality?.jitter, 1);
+  byId(link+"-loss").textContent = quality?.loss == null ? "—" : Number(quality.loss.toFixed(1)) + "%";
+  const status = byId(link+"-echo");
+  status.textContent = quality?.error ? "Ping unavailable" : !quality ? "No samples" : !count ? "Waiting for pings" :
+    "1.1.1.1 · " + quality.misses + " missed of " + count + (quality.ping == null ? " · No reply" : " pings");
+  byId(link+"-quality").title = "Latest ping to 1.1.1.1 · Jitter averages changes between consecutive replies · Loss counts missed replies over up to 20 pings. ICMP may be filtered.";
+}
+
+function render(data) {
+  current = data;
+  displayTests();
+  const ready = fresh(data.sampledAt, 18000);
+  const phone = data.links?.cell;
+  labels.wifi = data.links?.wifi?.name || "Wi-Fi";
+  labels.cell = [phone?.device,phone?.carrier].filter(Boolean).join(" · ") || "Phone";
+  byId("stamp").textContent = ready ? eventTime.format(new Date(data.sampledAt)) : "";
+  const transport = phone?.transport === "Bluetooth" ? "Bluetooth" : phone?.connected ? "USB" : "Phone";
+  byId("transport").textContent = transport === "Bluetooth" ? "Bluetooth PAN" : transport + " tethering";
+  byId("usage-label").textContent = "Phone data observed";
+  byId("usage-label").title = "Traffic between dashboard readings since the service started. Includes upload and download.";
+  for (const key of ["wifi","cell"]) {
+    byId(key+"-key").textContent = byId(key+"-name").textContent = labels[key];
+  }
+  byId("live").classList.toggle("ready", Boolean(ready));
+  byId("live-label").textContent = ready ? "Live" : "Waiting for adapter data";
+  byId("route").textContent = ready ? labels[data.route] || "Unavailable" : "Checking…";
+  const busy = [];
+  for (const link of ["wifi", "cell"]) {
+    const info = data.links?.[link];
+    const probe = data.probes?.[link];
+    showQuality(link, ready && info?.connected ? info.quality : null);
+    const primary = ready && data.route === link;
+    setStatus(`${link}-status`, !ready ? "Checking" : primary ? "Default route" : info?.connected ? "Link up" : "Disconnected", primary);
+    if (link === "cell" && ready && !phone?.confirmed && phone?.device) {
+      byId("cell-status").textContent += " · Saved name";
+    }
+    rate(`${link}-down`, ready ? info?.down : null,info?.received,info?.seconds);
+    rate(`${link}-up`, ready ? info?.up : null,info?.sent,info?.seconds);
+    if (ready && (info?.down ?? 0) + (info?.up ?? 0) > 0) busy.push(link);
+    const speed = probe?.probeMbps == null ? "" : `${probe.probeMbps.toFixed(2)} Mbps at ${clock(probe.speedAt)}`;
+    const checked = probe?.checkedAt ? `${probe.healthy ? "Passed" : "Failed"} at ${clock(probe.checkedAt)}` : "No recent test";
+    byId(`${link}-probe`).textContent = info?.counterError ? "Traffic counters unavailable" :
+      speed ? `Last probe ${speed} · ${checked}` : `Connectivity · ${checked}`;
+  }
+  const warning = ready && phone?.usbError;
+  byId("cell-probe").classList.toggle("warning", Boolean(warning));
+  if (warning) byId("cell-probe").textContent = "Windows can’t identify a USB device. Try another data cable or port.";
+  else if (ready && !phone?.connected) byId("cell-probe").textContent = "Join your phone’s Bluetooth PAN in Windows Settings or connect USB tethering.";
+  else if (ready && phone?.confirmed && !phone.carrier) byId("cell-probe").textContent = "Mobile provider unavailable";
+  const both = busy.length === 2;
+  setStatus("combined-status", !ready ? "Checking" : both ? "Both carrying traffic" : busy.length ? busy[0] === "wifi" ? "Wi-Fi traffic" : transport + " traffic" : "Idle", both);
+  rate("total-down", ready ? data.total?.down : null);
+  rate("total-up", ready ? data.total?.up : null);
+  if (ready && data.total?.down == null) byId("combined-status").textContent =
+    phone?.counterError || data.links?.wifi?.counterError ? "Incomplete counters" : "Waiting for readings";
+  else if (ready && data.links?.wifi?.seconds || ready && phone?.seconds)
+    byId("combined-status").textContent += " · " + (data.links?.wifi?.seconds ?? phone.seconds).toFixed(1) + " s average";
+  const monitorActive = fresh(data.monitorAt, 60000);
+  const managing = monitorActive && data.monitorManaged && (!data.monitorMode || data.monitorMode === transport);
+  let mode = !monitorActive ? "No recent update" : data.phoneOnly ? "Waiting for Wi-Fi" :
+    managing ? (data.route === "cell" ? transport + " active" : transport + " on standby") : "Monitoring available link";
+  if (managing && data.route === "cell" && data.monitorEvidence === "wifi")
+    mode = "Wi-Fi recovering · " + data.consecutive + "/3";
+  if (managing && data.route === "wifi" && data.monitorEvidence === "outage")
+    mode = "Checking Wi-Fi outage";
+  if (managing && data.route === "wifi" && data.downloadHold) mode = "Wi-Fi active · Download in progress";
+  setStatus("switch-mode", mode, managing || (monitorActive && data.phoneOnly));
+  const adaptive = ready && data.proxies?.adaptive;
+  setStatus("adaptive-mode", adaptive ? (data.proxyRemaining == null ? "Listening" : `${volume(data.proxyRemaining)} backup left`) : "Off", adaptive);
+  setStatus("netmerge-mode", ready && data.proxies?.netMerge ? "Listening" : "Off", ready && data.proxies?.netMerge);
+  const tunnel = ready && data.tunnel;
+  const tunnelStatus = tunnel?.down != null ? `↓ ${tunnel.down.toFixed(2)} · ↑ ${tunnel.up.toFixed(2)} Mbps` : "Tunnel up";
+  setStatus("speedify-mode", tunnel ? tunnelStatus : "Off", Boolean(tunnel));
+  byId("usage").textContent = volume(data.cellBytes);
+  byId("usage").title = data.cellBytes == null ? "" : data.cellBytes.toLocaleString()+" bytes observed since service start";
+  const events = data.events || [];
+  byId("events").replaceChildren(...events.slice(0, 4).map(event => {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    const time = document.createElement("time");
+    label.textContent = event.route === "wifi" ? "Returned to Wi-Fi" : "Switched to " + (event.transport || "USB");
+    time.dateTime = event.time;
+    time.textContent = new Date(event.time).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+" · "+eventTime.format(new Date(event.time));
+    item.append(label, time);
+    return item;
+  }));
+  if (!events.length) {
+    const item = document.createElement("li");
+    item.textContent = "No recent route changes";
+    byId("events").append(item);
+  }
+  drawChart();
+}
+
+async function refresh() {
+  try {
+    if (document.hidden) return;
+    const response = await fetch("/api/status", {cache: "no-store", signal: AbortSignal.timeout(4000)});
+    if (!response.ok) throw new Error("Dashboard data is unavailable");
+    const data = await response.json();
+    render(data);
+  } catch {
+    render({});
+    byId("live").classList.remove("ready");
+    byId("live-label").textContent = "Connection to dashboard lost";
+  } finally {
+    setTimeout(refresh, 5000);
+  }
+}
+
+for (const button of document.querySelectorAll("[data-direction]")) {
+  button.addEventListener("click", () => {
+    direction = button.dataset.direction;
+    for (const option of document.querySelectorAll("[data-direction]")) {
+      option.setAttribute("aria-pressed", String(option === button));
+    }
+    byId("chart").setAttribute("aria-label", `Live ${button.textContent.toLowerCase()} traffic chart for Wi-Fi, phone, and combined usage`);
+    drawChart();
+  });
+}
+const themeButton = byId("theme");
+function applyTheme(light) {
+  document.documentElement.classList.toggle("light", light);
+  themeButton.title = light ? "Switch to dark mode" : "Switch to light mode";
+  themeButton.setAttribute("aria-label", themeButton.title);
+}
+// Both local dashboard ports share the same host.
+let useLight = false;
+try { useLight = document.cookie.split("; ").includes("networkTheme=light"); } catch {}
+applyTheme(useLight);
+themeButton.addEventListener("click", () => {
+  const light = !document.documentElement.classList.contains("light");
+  applyTheme(light);
+  try {
+    document.cookie = "networkTheme=" + (light ? "light" : "dark") + "; Max-Age=31536000; Path=/; SameSite=Strict";
+  } catch {}
+});
+window.addEventListener("resize", drawChart);
+refresh();
