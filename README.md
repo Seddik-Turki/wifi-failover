@@ -6,7 +6,7 @@ Choose **Merge** if you want to use several connections at the same time. Merge 
 
 If you'd prefer to save mobile data for when Wi-Fi stops working, see [legacy failover mode](#legacy-failover-mode). Bluetooth standby is the more conservative option. USB failover can also switch when Wi-Fi gets slow.
 
-![Merge dashboard with two Wi-Fi adapters and two phones, simulated example](docs/merge.png)
+![Standalone Merge dashboard with two Wi-Fi adapters and two phones, simulated example](docs/merge.png)
 
 The screenshot uses sample data. In the [live tests](docs/merge-validation.md), Wi-Fi and a USB phone both carried parts of the same 1.82 MB file. The file matched the publisher's checksum every time.
 
@@ -32,6 +32,14 @@ Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
 | Merge Browser | Browse with a separate Edge profile that uses the proxy. Your usual browser settings stay the same. |
 | Merge Dashboard | Open [the local monitor](http://127.0.0.1:48178/) to see how much traffic each connection carries or change a phone's daily limit. |
 | Merge Download | Download a file from a direct HTTPS link. If the publisher provides a SHA-256 checksum, enter it to verify the result. |
+
+### Where to find the dashboard
+
+If you installed both tools, open [Merge Dashboard](http://127.0.0.1:48178/). With the updated Windows service, it takes you to [Network overview](http://127.0.0.1:48177/). The five-minute chart covers the two primary adapters. The Merge section shows proxy traffic across all connected adapters. Every phone has a daily limit control at the top. The primary phone card also shows its own control when the dashboard can identify the matching adapter.
+
+The Windows service starts at boot and handles route history and speed tests. Merge starts at sign-in and handles downloads and quotas. Both use local ports. An older Windows service still shows the original page on 48177. Until you update that service, use 48178 for the combined view. With Merge alone you get the standalone view shown above.
+
+To update an existing service, first rebuild it with the same adapter aliases you used for failover and run the tests below. Then run `.\build\Update-Dashboard.ps1` from the repository root in an administrator PowerShell window. The updater backs up the previous service and page files, then checks the API and the combined page. Keep both components up to date by rerunning the Merge installer with your preferred phone settings too. The quota database stays in your local application data folder.
 
 ### Download a file
 

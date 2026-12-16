@@ -121,11 +121,32 @@ class Network(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await change(None),200)
             a.budget.charge(10000000)
             self.assertIsNone(a.budget.refresh())
-            self.assertEqual(await change(12),200)
+            self.assertEqual(await change(12,engine.PRIMARY),200)
             self.pool.update([])
             self.pool.update(rows())
             self.assertEqual(self.pool.status()["links"][-2]["quota"]["remaining"],2000000)
             self.assertEqual(b.budget.refresh(),1000000)
+
+    async def test_combined_page(self):
+        async def get(path, origin=engine.PRIMARY, method="GET"):
+            r,w=await asyncio.open_connection("127.0.0.1",port)
+            w.write((f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:48178\r\n"
+                     f"Origin: {origin}\r\n\r\n").encode())
+            reply=await r.read()
+            w.close()
+            await w.wait_closed()
+            return reply
+        async with await asyncio.start_server(self.pool.dashboard,"127.0.0.1",0) as server:
+            port=server.sockets[0].getsockname()[1]
+            with patch("engine.service_request",return_value=b'<div id="merge-panel">'):
+                self.assertIn(b"Location: http://127.0.0.1:48177/",await get("/"))
+            with patch("engine.service_request",side_effect=ConnectionError()):
+                self.assertIn(b"view.js",await get("/"))
+            allow=b"Access-Control-Allow-Origin: http://127.0.0.1:48177"
+            self.assertIn(allow,await get("/api/status"))
+            self.assertIn(allow,await get("/api/quota",method="OPTIONS"))
+            self.assertNotIn(b"Access-Control-Allow-Origin",await get("/api/status","https://example.org"))
+            self.assertIn(b"400 Bad Request",await get("/test/USB",method="POST"))
 
 
 class FileTests(unittest.TestCase):

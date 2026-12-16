@@ -24,6 +24,8 @@ try {
   Start-Sleep 3
   $b=Invoke-RestMethod $url -TimeoutSec 7
   if ($b.version -ne 5 -or $b.links.cell.counterError -or $b.links.wifi.counterError) {throw 'Service health check failed'}
+  $page=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:48177/' -TimeoutSec 5
+  if(!$page.Content.Contains('id="merge-panel"') -or $page.Headers['Content-Security-Policy'] -notmatch '127\.0\.0\.1:48178'){throw 'Unified dashboard check failed'}
   'Version 5 active' | Add-Content $log
 } catch {
   $_.Exception.Message | Add-Content $log

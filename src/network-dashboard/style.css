@@ -1,5 +1,23 @@
 *{box-sizing:border-box}
-.intro a{color:var(--ink)}
+[hidden]{display:none!important}
+#merge-panel{padding:12px 18px;border:1px solid var(--rule);border-radius:16px;margin-bottom:18px}
+#merge-panel .bar,#merge-details .bar,#limits,#cell-quota:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#merge-summary,#merge-details p,#merge-usage,#cell-quota{font-size:13px;color:var(--muted)}
+#merge-summary{margin-left:8px}
+#merge-panel button,#cell-quota button{height:auto;width:auto;color:#00664e;font-weight:600;background:#13725f14;border-radius:9px;padding:8px 12px;overflow-wrap:anywhere}
+:root:not(.light) :is(#merge-panel,#cell-quota) button{color:var(--mint);background:#77f0cb13}
+#cell-quota{margin:8px 0}
+#merge-details{grid-column:1/-1}
+#merge-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:14px}
+#merge-links article{border-top:1px solid var(--rule);padding-top:12px}
+#merge-links p{margin-top:5px}
+#merge-details #merge-chart{height:76px;background:#102423;border-radius:10px}
+#quota-dialog{border:1px solid var(--rule);border-radius:20px;background:white;color:var(--ink);padding:24px;width:min(92%,410px);overflow-wrap:anywhere}
+:root:not(.light) #quota-dialog{background:#142022}
+#quota-mb{padding:10px;width:100%;margin:14px 0;font:inherit}
+#quota-dialog::backdrop{background:#0009}
+.links{align-content:start}
+.grid .links{grid-template-rows:auto auto}
 :root{--ink:#15201f;--muted:#586963;--rule:#dde5e1;--mint:#77f0cb;--blue:#92baff;--amber:#ffc585}
 body{margin:0;background:#f2f5f3;color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 .wrap{width:min(1180px,93%);margin:auto}

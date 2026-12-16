@@ -3,6 +3,7 @@ import asyncio as aio
 import contextlib
 import datetime
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -18,6 +19,36 @@ HERE = Path(__file__).resolve().parent
 LOCAL = "127.0.0.1"
 PROXY, UI = 48179, 48178
 CHUNK = 32768
+PRIMARY = "http://127.0.0.1:48177"
+ORIGINS = (PRIMARY, "http://localhost:48177")
+
+
+def service_request(path, test=False):
+    """Call only fixed local service endpoints. No redirects, cookies or OS proxy."""
+    client = http.client.HTTPConnection(LOCAL,48177,timeout=48 if test else 3)
+    try:
+        if test:
+            client.request("POST",path,headers={"X-Network-Test":"manual","Origin":PRIMARY})
+        else:
+            client.request("GET",path)
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError()
+        return response.read(524288)
+    finally:
+        client.close()
+
+
+def dashboard_mode():
+    try:
+        body = service_request("/")
+        if b'id="merge-panel"' in body:
+            return "redirect"
+        if b'id="cell-probe"' in body and (HERE/"overview.html").exists():
+            return "overview"
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    return "standalone"
 
 
 class Ledger:
@@ -251,8 +282,18 @@ class Pool:
             method, path, headers = await request(reader)
             if headers.get("host") != f"{LOCAL}:{UI}":
                 return
+            origin = headers.get("origin")
+            cors = ""
+            if origin in ORIGINS and path in ("/api/status","/api/quota"):
+                cors = f"Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"
+                if method == "OPTIONS":
+                    writer.write(("HTTP/1.1 204 No Content\r\n"+cors+
+                                  "Access-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+                                  "Connection: close\r\n\r\n").encode())
+                    await writer.drain()
+                    return
             if method == "POST" and path == "/api/quota":
-                if (headers.get("origin") != f"http://{LOCAL}:{UI}" or
+                if (origin not in (*ORIGINS, f"http://{LOCAL}:{UI}") or
                         headers.get("content-type") != "application/json" or "transfer-encoding" in headers):
                     raise ValueError()
                 length = int(headers.get("content-length","0"))
@@ -266,23 +307,44 @@ class Pool:
                     raise ValueError()
                 budget.set_limit(data["mb"])
                 body, mime = json.dumps(budget.status()).encode(), "application/json"
+            elif method == "POST" and path in ("/test/wifi","/test/USB","/test/Bluetooth"):
+                if origin != f"http://{LOCAL}:{UI}" or headers.get("x-network-test") != "manual":
+                    raise ValueError()
+                body = await aio.to_thread(service_request,path,True)
+                mime = "application/json"
             elif method != "GET":
                 raise ValueError()
+            elif path == "/api/overview":
+                body = await aio.to_thread(service_request,"/api/status")
+                mime = "application/json"
             elif path == "/api/status":
                 self.view_until = time.monotonic()+10
                 body, mime = json.dumps(self.status()).encode(), "application/json"
-            elif path in ("/", "/view.js", "/style.css"):
-                name, mime = {"/": ("index.html","text/html"), "/view.js": ("view.js","text/javascript"),
+            elif path == "/":
+                mode = await aio.to_thread(dashboard_mode)
+                if mode == "redirect":
+                    writer.write((f"HTTP/1.1 302 Found\r\nLocation: {PRIMARY}/\r\nCache-Control: no-store\r\n"
+                                  "Connection: close\r\nContent-Length: 0\r\n\r\n").encode())
+                    await writer.drain()
+                    return
+                if mode == "overview":
+                    body = (HERE/"overview.html").read_bytes().replace(b'"/style.css"',b'"/overview.css"')
+                else:
+                    body = (HERE/"index.html").read_bytes()
+                mime = "text/html"
+            elif path in ("/app.js", "/overview.css", "/view.js", "/style.css"):
+                name, mime = {"/app.js": ("app.js","text/javascript"), "/overview.css": ("overview.css","text/css"),
+                              "/view.js": ("view.js","text/javascript"),
                               "/style.css": ("style.css","text/css")}[path]
                 body = (HERE/name).read_bytes()
             else:
                 writer.write(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
                 return
-            writer.write((f"HTTP/1.1 200 OK\r\nContent-Type: {mime}; charset=utf-8\r\n"
+            writer.write((f"HTTP/1.1 200 OK\r\n{cors}Content-Type: {mime}; charset=utf-8\r\n"
                           "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"
                           f"Cache-Control: no-store\r\nConnection: close\r\nContent-Length: {len(body)}\r\n\r\n").encode()+body)
             await writer.drain()
-        except (OSError, ValueError, aio.IncompleteReadError, aio.LimitOverrunError, sqlite3.Error):
+        except (OSError, ValueError, aio.IncompleteReadError, aio.LimitOverrunError, sqlite3.Error, http.client.HTTPException):
             writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
         finally:
             writer.close()

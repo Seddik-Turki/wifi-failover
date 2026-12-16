@@ -21,6 +21,23 @@ with sync_playwright() as p:
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.goto(base)
+    if page.locator("#merge-panel").count():
+        page.wait_for_selector("#merge-details:visible",timeout=10000)
+        page.wait_for_selector("#live.ready",timeout=15000)
+        phones=[x for x in status()["links"] if x["quota"]]
+        assert page.locator("#limits button").count()==len(phones)
+        if phones:
+            page.locator("#limits button").first.click()
+            assert page.locator("#quota-dialog").is_visible()
+            page.locator("#quota-cancel").click()
+        for width in [1280,360]:
+            page.set_viewport_size(dict(width=width,height=840))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert not errors,errors
+        print("Unified page and live quota controls passed",page.url)
+        page.set_viewport_size(dict(width=1280,height=960))
+        page.route(base,lambda route:route.fulfill(path=Path(__file__).resolve().parents[1]/"merge"/"index.html",content_type="text/html"))
+        page.goto(base)
     page.wait_for_selector("#status:text('Live')")
     print("Live cards", page.locator("#cards section").count())
     if "--online" in sys.argv:

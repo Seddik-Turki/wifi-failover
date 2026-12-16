@@ -50,7 +50,8 @@ foreach($aliasName in $Phone){
     if($aliasName -match '["\r\n\\]' -or !$aliasName){throw 'Invalid phone alias'}
     $argsLine+=' --phone="'+$aliasName+'"'
 }
-$files=@('engine.py','download.py','save.py','view.js','style.css','index.html')
+$files=@('engine.py','download.py','save.py','view.js','style.css','index.html','overview.html','overview.css','app.js')
+$overview=@{'overview.html'='index.html';'overview.css'='style.css';'app.js'='app.js'}
 $original=@{}
 $targets=$shortcuts + @("$root\build\Links.exe") + @($files | ForEach-Object {Join-Path "$root\merge" $_})
 foreach($item in $targets){
@@ -69,7 +70,8 @@ foreach($port in 48178,48179){
 New-Item -ItemType Directory -Force -Path "$root\build","$root\merge" | Out-Null
 Copy-Item -LiteralPath "$PSScriptRoot\build\Links.exe" -Destination "$root\build" -Force
 foreach($file in $files){
-    Copy-Item -LiteralPath "$PSScriptRoot\merge\$file" -Destination "$root\merge" -Force
+    $source=if($overview.ContainsKey($file)){Join-Path "$PSScriptRoot\src\network-dashboard" $overview[$file]}else{"$PSScriptRoot\merge\$file"}
+    Copy-Item -LiteralPath $source -Destination "$root\merge\$file" -Force
 }
 $process=Start-Process -FilePath $python -ArgumentList $argsLine -WorkingDirectory $root -WindowStyle Hidden -PassThru
 for($i=0;$i -lt 12;$i++){

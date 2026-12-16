@@ -243,6 +243,8 @@ sealed class Dashboard : ServiceBase {
             var tun=Link(all.FirstOrDefault(n=>n.Description=="Speedify Tunnel"),"tunnel",out ti);
             if(!String.IsNullOrEmpty(Get(monitor,"WiFiName") as string))lastWifi=(string)monitor["WiFiName"];
             a["name"]=Up(w)?lastWifi:"";
+            a["adapter"]=Up(w)?w.Name:"";
+            c["adapter"]=bluetooth?b.Name:Up(p)?p.Name:"";
             a["quality"]=wifiQuality.Read(w,lastWifi);
             c["quality"]=phoneQuality.Read(bluetooth?b:p,mode);
             c["transport"]=mode;
@@ -339,7 +341,7 @@ sealed class Dashboard : ServiceBase {
                         body=File.ReadAllBytes(Path.Combine(root,path=="/"?"index.html":path.Substring(1)));
                         type=path=="/"?"text/html":path=="/app.js"?"text/javascript":"text/css";
                     }else{type="text/plain";code="404 Not Found";body=new byte[0];}
-                    byte[] head=Encoding.ASCII.GetBytes("HTTP/1.1 "+code+"\r\nContent-Type: "+type+"; charset=utf-8\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n\r\n");
+                    byte[] head=Encoding.ASCII.GetBytes("HTTP/1.1 "+code+"\r\nContent-Type: "+type+"; charset=utf-8\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://127.0.0.1:48178; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n\r\n");
                     stream.Write(head,0,head.Length);stream.Write(body,0,body.Length);
                 }
             }
@@ -365,7 +367,7 @@ sealed class Dashboard : ServiceBase {
     protected override void OnStop(){closing=true;listener.Stop();}
     static void Main(string[] args){
         var d=new Dashboard{ServiceName="OoredooDashboard"};
-        if(args.Length==1 && args[0]=="--test"){d.port=48179;d.OnStart(args);Thread.Sleep(180000);return;}
+        if(args.Length==1 && args[0]=="--test"){d.port=48180;d.OnStart(args);Thread.Sleep(180000);return;}
         Run(d);
     }
 }

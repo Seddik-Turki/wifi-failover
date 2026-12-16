@@ -10,7 +10,10 @@
 <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></svg>
 </button></div></div></header>
 <main class="wrap">
-<div class="intro"><h1>Network overview</h1><a href="http://127.0.0.1:48178/">Merge dashboard (if running)</a><div class="route">Default route <strong id="route">Checking…</strong></div></div>
+<div class="intro"><h1>Network overview</h1><div class="route">Default route <strong id="route">Checking…</strong></div></div>
+<div id="merge-panel" hidden>
+<div class="bar"><div><strong>Merge</strong> <span id="merge-summary"></span></div><div id="limits"></div></div>
+</div>
 <div class="grid">
 <section class="traffic">
 <div class="bar"><h2>Live traffic</h2><div class="tabs" role="group" aria-label="Traffic direction">
@@ -37,6 +40,7 @@
 <section class="cell">
 <div class="bar"><div class="kind"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 18h4"/></svg><span id="transport">Phone tethering</span></div><span class="status" id="cell-status">Checking</span></div>
 <h2 id="cell-name">Checking…</h2>
+<div id="cell-quota" hidden></div>
 <div class="rates"><div>↓ <strong id="cell-down">—</strong></div><div>↑ <strong id="cell-up">—</strong></div></div>
 <dl class="quality" aria-label="Internet quality" id="cell-quality">
 <div><dt>Ping</dt><dd id="cell-ping">—</dd></div>
@@ -47,9 +51,24 @@
 <p id="cell-probe"></p>
 <div class="test-row"><button data-test="cell" disabled>Test speed</button><span id="cell-test" role="status">350 kB · Mobile data</span></div>
 </section></div>
+<section id="merge-details" hidden>
+<div class="bar"><h2>Merge traffic</h2><span id="merge-usage"></span></div>
+<p id="merge-total"></p><canvas id="merge-chart" aria-label="Proxy download and upload over 90 seconds"></canvas>
+<div id="merge-links"></div>
+<p>Proxy rates cover Merge Browser, Merge Download and other proxy clients. The five-minute chart above tracks the two primary adapters, including other apps.</p>
+</section>
 <section class="modes"><h2>Connection modes</h2>
 <div class="row"><span>Automatic switching <small>Windows routing</small></span><span id="switch-mode">Checking</span></div><div class="row"><span>Adaptive Browser <small>Per-connection fallback</small></span><span id="adaptive-mode">Checking</span></div><div class="row"><span>net-merge <small>Load balancing</small></span><span id="netmerge-mode">Checking</span></div><div class="row"><span>Speedify <small>Bonding tunnel</small></span><span id="speedify-mode">Checking</span></div>
 <p>Live rates include other apps and network overhead. Each Cloudflare test measures one download and upload, including connection setup. Actual data use can exceed the file sizes shown.</p></section>
 <section class="history"><h2>Switch history</h2><ul id="events"></ul>
 <div class="row"><span id="usage-label">Phone data observed</span><strong id="usage">—</strong></div></section>
-</div></main></body></html>
+</div></main>
+<dialog id="quota-dialog" aria-labelledby="quota-title"><form id="quota-form">
+<h2 id="quota-title">Daily limit</h2>
+<p>Proxy allowance in MB per day. Enter 0 to pause this adapter. Resets at local midnight.</p>
+<input type="number" id="quota-mb" aria-label="Daily MB" min="0" max="1000000" step="1" required>
+<label><input type="checkbox" id="quota-unlimited"> Unlimited</label>
+<p>Lowering the limit can interrupt transfers. Other apps, speed tests and Windows failover can still use mobile data. Usage includes restart reservations.</p>
+<p class="warning" id="quota-error" role="alert"></p>
+<div class="test-row"><button type="button" id="quota-cancel">Cancel</button><button type="submit">Save limit</button></div>
+</form></dialog></body></html>

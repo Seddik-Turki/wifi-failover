@@ -233,6 +233,7 @@ function render(data) {
   const adaptive = ready && data.proxies?.adaptive;
   setStatus("adaptive-mode", adaptive ? (data.proxyRemaining == null ? "Listening" : `${volume(data.proxyRemaining)} backup left`) : "Off", adaptive);
   setStatus("netmerge-mode", ready && data.proxies?.netMerge ? "Listening" : "Off", ready && data.proxies?.netMerge);
+  byId("netmerge-mode").parentElement.hidden = !data.proxies?.netMerge;
   const tunnel = ready && data.tunnel;
   const tunnelStatus = tunnel?.down != null ? `↓ ${tunnel.down.toFixed(2)} · ↑ ${tunnel.up.toFixed(2)} Mbps` : "Tunnel up";
   setStatus("speedify-mode", tunnel ? tunnelStatus : "Off", Boolean(tunnel));
@@ -260,7 +261,7 @@ function render(data) {
 async function refresh() {
   try {
     if (document.hidden) return;
-    const response = await fetch("/api/status", {cache: "no-store", signal: AbortSignal.timeout(4000)});
+    const response = await fetch(location.port==="48178"?"/api/overview":"/api/status", {cache: "no-store", signal: AbortSignal.timeout(4000)});
     if (!response.ok) throw new Error("Dashboard data is unavailable");
     const data = await response.json();
     render(data);
@@ -302,3 +303,122 @@ themeButton.addEventListener("click", () => {
 });
 window.addEventListener("resize", drawChart);
 refresh();
+
+const mergeApi = "http://127.0.0.1:48178/api/";
+const quotaDialog = byId("quota-dialog");
+const unlimited = byId("quota-unlimited");
+const amount = byId("quota-mb");
+let quotaKey, mergeRequest = 0;
+function editLimit(link) {
+  quotaKey = link.quota.key;
+  byId("quota-title").textContent = "Daily limit · " + link.name;
+  unlimited.checked = amount.disabled = link.quota.limit == null;
+  amount.value = unlimited.checked ? "" : link.quota.limit / 1e6;
+  byId("quota-error").textContent = "";
+  quotaDialog.showModal();
+}
+unlimited.onchange = () => { amount.disabled = unlimited.checked; };
+byId("quota-cancel").onclick = () => quotaDialog.close();
+byId("quota-form").onsubmit = async event => {
+  event.preventDefault();
+  const mb = unlimited.checked ? null : amount.valueAsNumber;
+  if (mb !== null && !Number.isInteger(mb)) return;
+  try {
+    const response = await fetch(mergeApi+"quota", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({key:quotaKey,mb}),signal:AbortSignal.timeout(4000)
+    });
+    if (!response.ok) throw Error();
+    quotaDialog.close();
+    await loadMerge();
+  } catch { byId("quota-error").textContent = "Couldn't save. Check that Merge is running."; }
+};
+function limitButton(link, short) {
+  const button = document.createElement("button");
+  const cap = link.quota.limit;
+  button.textContent = short ? "Daily limit" :
+    link.name+" · Daily limit · "+(cap == null ? "Unlimited" : cap/1e6+" MB");
+  button.dataset.control = (short ? "cell-" : "summary-")+link.quota.key;
+  button.onclick = () => editLimit(link);
+  return button;
+}
+function mergeChart(history) {
+  const canvas = byId("merge-chart"), ctx = canvas.getContext("2d");
+  const w = canvas.clientWidth, h = canvas.clientHeight, ratio = devicePixelRatio || 1;
+  canvas.width = w*ratio;
+  canvas.height = h*ratio;
+  ctx.scale(ratio,ratio);
+  const peak = Math.max(1,...history.flat());
+  [colors.total,colors.wifi].forEach((color,k) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    history.forEach((pair,i) => ctx.lineTo((90-history.length+i)*w/89,h-5-pair[k]*(h-10)/peak));
+    ctx.stroke();
+  });
+}
+function renderMerge(data) {
+  const focus = document.activeElement?.dataset?.control;
+  if (data) byId("merge-panel").hidden = false;
+  byId("merge-details").hidden = !data?.ready;
+  const cell = byId("cell-quota");
+  cell.hidden = true;
+  cell.replaceChildren();
+  const limits = byId("limits");
+  limits.replaceChildren();
+  if (!data?.ready) {
+    byId("merge-summary").textContent = data ? "Waiting for adapters" : "Merge offline · Limits unavailable";
+    return;
+  }
+  const phones = data.links.filter(x => x.quota);
+  const usage = phones.reduce((total,x) => total+x.quota.used,0);
+  byId("merge-usage").textContent = "Connected phones today · "+volume(usage);
+  const pair = rates => "↓ "+rates[0].toFixed(2)+"   ↑ "+rates[1].toFixed(2)+" Mbps";
+  const rates = pair(data.history.at(-1) || [0,0]);
+  byId("merge-summary").textContent = data.links.filter(x=>x.active).length+" of "+data.links.length+" in use · "+rates;
+  byId("merge-total").textContent = "Last 90 s · Download (mint) / upload (blue) · "+rates+
+    " · Session ↓ "+volume(data.total[0])+" ↑ "+volume(data.total[1]);
+  mergeChart(data.history);
+  for (const phone of phones) {
+    limits.append(limitButton(phone,false));
+    const primary = current?.links?.cell;
+    const match = primary?.adapter ? phone.name === primary.adapter :
+      primary?.connected && phone.kind===primary.transport && phones.filter(x=>x.kind===phone.kind).length===1;
+    if (!match) continue;
+    const q = phone.quota;
+    cell.hidden = false;
+    cell.append(limitButton(phone,true),volume(q.used)+" today · "+
+      (q.limit == null ? "Unlimited" : volume(q.remaining)+" left"));
+  }
+  if (focus) Array.from(document.querySelectorAll("[data-control]")).find(b=>b.dataset.control===focus)?.focus({preventScroll:true});
+  byId("merge-links").replaceChildren(...data.links.map(x=>{
+    const article = document.createElement("article");
+    const line = (tag,text) => {
+      const item = document.createElement(tag);
+      item.textContent = text;
+      article.append(item);
+    };
+    line("strong",x.name+" · "+x.kind+" · "+x.state);
+    line("p","Proxy "+pair(x.speed)+" · "+x.active+" tunnels");
+    line("p","Since connection ↓ "+volume(x.down)+" ↑ "+volume(x.up));
+    if (x.physical.every(v=>v!=null)) line("p","Adapter "+pair(x.physical));
+    const q = x.quality || {};
+    const value = (n,u)=> n==null ? "—" : n.toFixed(1)+u;
+    line("p","Ping "+value(q.ping," ms")+" · Jitter "+value(q.jitter," ms")+" · Loss "+value(q.loss,"%")+" ("+(q.samples||0)+")");
+    if (x.quota) line("p",volume(x.quota.used)+" today · "+(x.quota.limit==null?"Unlimited":volume(x.quota.remaining)+" left"));
+    return article;
+  }));
+}
+async function loadMerge() {
+  const request = ++mergeRequest;
+  try {
+    const response = await fetch(mergeApi+"status",{cache:"no-store",signal:AbortSignal.timeout(3000)});
+    const data = await response.json();
+    if (request === mergeRequest) renderMerge(data);
+  } catch { if (request === mergeRequest) renderMerge(null); }
+}
+async function pollMerge() {
+  if (!document.hidden) await loadMerge();
+  setTimeout(pollMerge,3000);
+}
+pollMerge();
