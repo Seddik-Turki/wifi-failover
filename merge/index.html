@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merge · Network Dashboard</title>
+<link rel="stylesheet" href="/style.css"><script defer src="/view.js"></script>
+</head><body>
+<header><div class="wrap row"><strong><span class="mark">⇅</span> Network Dashboard</strong>
+<div class="row tools"><span id="status" role="status">Connecting…</span><button id="theme">Light mode</button></div></div></header>
+<main class="wrap">
+<div class="row intro"><h1>Connection merge</h1><span id="count"></span></div>
+<div class="hero">
+<section><div class="row"><h2>Combined proxy traffic</h2><small>Last 90 seconds</small></div>
+<div class="rates"><div><label>↓ Download</label><b id="down">—</b> Mbps</div><div><label>↑ Upload</label><b id="up">—</b> Mbps</div></div>
+<canvas aria-label="Download and upload rates over the last 90 seconds" height="155"></canvas>
+<div class="row"><small id="total"></small><small id="scale"></small></div></section>
+<section><h2>Mobile data today</h2><div class="money"><b id="used">—</b> MB</div>
+<p id="limit"></p><p>Limits apply per phone adapter. Usage includes proxy bytes and restart reservations for connected phones. Resets at local midnight.</p></section>
+</div>
+<div class="row intro"><h2>Connected adapters</h2><small>Quality · last 20 pings</small></div>
+<div id="cards"></div>
+<footer>Use Merge Browser for HTTPS or Merge Download to split compatible files across links. A single tunnel stays on one path. Adapter rates include other apps.</footer>
+</main>
+<template id="card"><section>
+<div class="row"><strong></strong><span class="pill"></span></div>
+<p class="meta"></p>
+<div class="rates"><div><label>↓ Proxy</label><b></b> Mbps</div><div><label>↑ Proxy</label><b></b> Mbps</div></div>
+<div class="stats"><div>Ping<strong></strong></div><div>Jitter<strong></strong></div><div>Loss<strong></strong></div></div>
+<div class="details"></div><div class="usage"></div>
+<div class="quota" hidden><p></p><progress max="1" value="0" aria-label="Daily proxy allowance used"></progress><button>Daily limit</button></div>
+</section></template>
+<dialog><form id="quota">
+<h2 id="phone"></h2>
+<p>Daily proxy limit in MB · 0 pauses forwarding</p>
+<input id="amount" type="number" aria-label="Daily MB" min="0" max="1000000" step="1" required>
+<label><input id="unlimited" type="checkbox"> Unlimited</label>
+<p>Applies to this Windows adapter. Lowering the limit can interrupt transfers. Other apps and network overhead can still consume data.</p>
+<p role="alert" id="error"></p>
+<div class="row"><button type="button" id="cancel">Cancel</button><button type="submit">Save limit</button></div>
+</form></dialog>
+</body></html>

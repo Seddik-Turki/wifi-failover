@@ -1,0 +1,97 @@
+const $ = s => document.querySelector(s);
+const fmt = (x, digits=2) => x == null ? '—' : x.toFixed(digits);
+const mb = x => fmt(x/1e6);
+const unit = (n,u) => n == null ? '—' : fmt(n,1)+' '+u;
+let latest;
+function edit(link){
+  $('#phone').textContent=link.name;
+  $('#quota').dataset.key=link.quota.key;
+  $('#amount').value=link.quota.limit==null?'':link.quota.limit/1e6;
+  $('#amount').disabled=$('#unlimited').checked=link.quota.limit==null;
+  $('#error').textContent='';
+  $('dialog').showModal();
+}
+$('#unlimited').onchange=()=>{ $('#amount').disabled=$('#unlimited').checked; };
+$('#cancel').onclick=()=>$('dialog').close();
+$('#quota').onsubmit=async event=>{
+  event.preventDefault();
+  const key=$('#quota').dataset.key, mb=$('#unlimited').checked?null:$('#amount').valueAsNumber;
+  if(mb!==null && !Number.isInteger(mb)) return;
+  try{
+    const r=await fetch('/api/quota',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,mb})});
+    if(!r.ok) throw Error();
+    $('dialog').close();
+    render(await (await fetch('/api/status')).json());
+  }catch{ $('#error').textContent='Could not confirm the saved limit. Check the dashboard.'; }
+};
+function theme(light){
+  document.documentElement.classList.toggle('light',light);
+  $('#theme').textContent = light ? 'Dark mode' : 'Light mode';
+  if(latest) chart(latest.history);
+}
+theme(localStorage.theme==='light');
+$('#theme').onclick = () => {
+  const light = !document.documentElement.classList.contains('light');
+  localStorage.theme = light ? 'light' : 'dark';
+  theme(light);
+};
+function chart(history){
+  const c=$('canvas'), w=c.clientWidth, h=c.clientHeight, ratio=devicePixelRatio;
+  c.width=w*ratio; c.height=h*ratio;
+  const ctx=c.getContext('2d'), css=getComputedStyle(c);
+  ctx.scale(ratio,ratio);
+  ctx.fillStyle=css.getPropertyValue('--line');
+  for(let y=4;y<h;y+=(h-10)/4) ctx.fillRect(0,y,w,1);
+  const max=Math.max(1,...history.flat());
+  $('#scale').textContent='Scale 0–'+fmt(max)+' Mbps';
+  ['--a','--b'].forEach((key,k)=>{
+    ctx.beginPath();
+    history.forEach((pair,i)=>ctx.lineTo((90-history.length+i)*w/89,h-6-pair[k]/max*(h-10)));
+    ctx.strokeStyle=css.getPropertyValue(key);ctx.lineWidth=2.5;ctx.stroke();
+  });
+}
+function render(data){
+  latest=data;
+  const links=data.links, active=links.filter(l=>l.active).length;
+  $('#status').textContent=data.ready ? '● Live · '+new Date().toLocaleTimeString() : 'Waiting for adapter scanner…';
+  $('#count').textContent=active+' in use / '+links.length+' connected';
+  const [down,up]=data.history.at(-1)||[null,null];
+  $('#down').textContent=fmt(down);$('#up').textContent=fmt(up);
+  $('#total').textContent='Session ↓ '+mb(data.total[0])+' MB   ↑ '+mb(data.total[1])+' MB';
+  const phones=links.filter(l=>l.quota);
+  $('#used').textContent=mb(phones.reduce((n,l)=>n+l.quota.used,0));
+  $('#limit').textContent=phones.length+' phones connected · '+phones.filter(l=>l.quota.limit==null).length+' unlimited';
+  chart(data.history);
+  $('#cards').replaceChildren(...links.map(l=>{
+    const card=$('#card').content.cloneNode(true);
+    const put=(s,t)=>card.querySelector(s).textContent=t;
+    put('strong',l.name);put('.pill',l.state);
+    const q=l.quality||{};
+    put('.meta',l.kind+' · '+l.active+' tunnels · '+(q.error?'Ping unavailable':(q.samples||0)+' samples'));
+    card.querySelectorAll('b').forEach((b,i)=>b.textContent=fmt(l.speed[i]));
+    card.querySelectorAll('.stats strong').forEach((b,i)=>b.textContent=unit([q.ping,q.jitter,q.loss][i],i===2?'%':'ms'));
+    put('.details','Adapter ↓ '+fmt(l.physical[0])+'   ↑ '+fmt(l.physical[1])+' Mbps');
+    put('.usage','Proxy since connection ↓ '+mb(l.down)+'   ↑ '+mb(l.up)+' MB');
+    if(l.quota){
+      const {used,limit,remaining}=l.quota;
+      card.querySelector('.quota').hidden=false;
+      put('.quota p',mb(used)+' MB today · '+(limit==null?'Unlimited':mb(remaining)+' of '+mb(limit)+' MB left'));
+      const bar=card.querySelector('progress');
+      bar.hidden=limit==null;
+      bar.value=limit ? Math.min(1,used/limit) : 1;
+      card.querySelector('button').onclick=()=>edit(l);
+    }
+    return card;
+  }));
+  if(!links.length) $('#cards').textContent='Waiting for a Wi-Fi or tethering adapter with an IPv4 gateway.';
+}
+async function refresh(){
+  try{
+    if(!document.hidden){
+      const r=await fetch('/api/status',{signal:AbortSignal.timeout(3000)});
+      render(await r.json());
+    }
+  }catch{ $('#status').textContent='Offline · last readings frozen'; }
+  setTimeout(refresh,1500);
+}
+refresh();

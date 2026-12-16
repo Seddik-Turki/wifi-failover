@@ -1,4 +1,5 @@
 *{box-sizing:border-box}
+.intro a{color:var(--ink)}
 :root{--ink:#15201f;--muted:#586963;--rule:#dde5e1;--mint:#77f0cb;--blue:#92baff;--amber:#ffc585}
 body{margin:0;background:#f2f5f3;color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 .wrap{width:min(1180px,93%);margin:auto}

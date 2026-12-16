@@ -1,0 +1,34 @@
+:root{color-scheme:dark;--bg:#0c121c;--card:#151f2e;--fg:#f2f6fc;--dim:#a5b7ce;--line:#2a394c;--a:#54e4c1;--b:#9cbaff}
+:root.light{color-scheme:light;--bg:#f1f5fa;--card:white;--fg:#112439;--dim:#475d77;--line:#d2dfed;--a:#007c6a;--b:#345cc9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+.wrap{width:min(1140px,94%);margin:auto}
+header{border-bottom:1px solid var(--line);padding:16px 0}
+header strong{font-size:18px}.mark{color:var(--a);margin-right:7px}
+.row,.rates,.stats{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.tools{gap:20px}#status,.pill{color:var(--a);font-size:14px}
+button,.pill{background:var(--bg);padding:6px 12px;border:1px solid var(--line);border-radius:20px}
+button{cursor:pointer;color:var(--fg)}
+dialog{width:min(410px,92%);padding:24px;background:var(--card);border:1px solid var(--line);color:var(--fg);border-radius:18px}
+dialog::backdrop{background:#0009}
+#amount{font:inherit;width:100%;padding:8px;margin:12px 0}
+dialog .row,.quota{margin-top:16px}
+button[type=submit]{background:var(--a);color:var(--bg)}
+.quota button{margin-top:8px}
+progress[hidden]{display:none}
+.intro{margin:24px 0 16px}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,36px);letter-spacing:-1px}h2{font-size:18px}
+.hero,#cards{display:grid;gap:16px;grid-template-columns:2fr 1fr}
+#cards{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}
+#cards:has(>section:nth-child(4):last-child){grid-template-columns:repeat(auto-fit,minmax(min(480px,100%),1fr))}
+section{padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--card);min-width:0;overflow-wrap:anywhere}
+.rates{justify-content:flex-start;gap:10%;margin:16px 0;color:var(--dim);font-size:14px}
+b{font-size:28px;color:var(--fg);letter-spacing:-1px}
+.hero b{font-size:36px}label,.stats strong{display:block;color:var(--a)}.rates div+div label{color:var(--b)}
+canvas,progress{width:100%;display:block}canvas{height:148px}
+progress{accent-color:var(--a);height:12px;margin:12px 0 18px}
+p,small,footer,.stats,.details,.usage,#count{color:var(--dim);font-size:14px}p{margin-top:12px}
+.money{margin-top:26px}.stats{padding:14px 0;margin:16px 0;border-block:1px solid var(--line)}
+.stats strong{color:var(--fg);font-size:17px}.meta{margin:4px 0}.usage{margin-top:6px}
+footer{padding:24px 0 36px}
+@media(max-width:800px){.hero{grid-template-columns:1fr}section{padding:16px}.hero b{font-size:28px}.rates{gap:6%}}

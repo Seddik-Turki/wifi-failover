@@ -1,0 +1,363 @@
+"""Local HTTPS CONNECT scheduler. Python 3.11+, no third-party packages."""
+import asyncio as aio
+import contextlib
+import datetime
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import struct
+import sys
+import time
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+LOCAL = "127.0.0.1"
+PROXY, UI = 48179, 48178
+CHUNK = 32768
+
+
+class Ledger:
+    def __init__(self, path, default):
+        self.db = sqlite3.connect(path)
+        self.db.execute("CREATE TABLE IF NOT EXISTS quotas(phone TEXT PRIMARY KEY, cap INTEGER)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS days(phone TEXT, day TEXT, n INTEGER, PRIMARY KEY(phone,day))")
+        self.default = default
+        self.phones = {}
+
+    def phone(self, key):
+        if key not in self.phones:
+            self.phones[key] = Budget(self, key)
+        return self.phones[key]
+
+
+class Budget:
+    """Reserve blocks before use. A crash can overcount but cannot erase spending."""
+    def __init__(self, ledger, key):
+        self.db = ledger.db
+        self.key = key
+        row = self.db.execute("SELECT cap FROM quotas WHERE phone=?", (key,)).fetchone()
+        self.limit = row[0] if row else ledger.default
+        self.day = None
+        self.refresh()
+
+    def refresh(self):
+        day = datetime.date.today().isoformat()
+        if self.day != day:
+            row = self.db.execute("SELECT n FROM days WHERE phone=? AND day=?", (self.key,day)).fetchone()
+            self.reserved = row[0] if row else 0
+            self.used = self.reserved
+            self.day = day
+        return None if self.limit is None else max(0, self.limit - self.used)
+
+    def set_limit(self, mb):
+        if mb is not None and (type(mb) is not int or not 0 <= mb <= 1000000):
+            raise ValueError("Invalid quota")
+        cap = None if mb is None else mb*1000000
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO quotas VALUES(?,?)", (self.key,cap))
+        self.limit = cap
+
+    def status(self):
+        return dict(key=self.key, remaining=self.refresh(), limit=self.limit, used=self.used)
+
+    def charge(self, n):
+        left = self.refresh()
+        if left is not None and left < n:
+            if left > 0:
+                self.charge(left)
+            raise ConnectionError("Mobile allowance reached")
+        if self.used + n > self.reserved:
+            reserve = self.used + max(n, 262144)
+            if self.limit is not None:
+                reserve = min(self.limit, reserve)
+            with self.db:
+                self.db.execute("INSERT OR REPLACE INTO days VALUES(?,?,?)", (self.key,self.day,reserve))
+            self.reserved = reserve
+        self.used += n
+
+
+class Link:
+    def __init__(self, row):
+        self.row = row
+        self.budget = None
+        self.active = self.down = self.up = 0
+        self.until = self.credit = 0
+        self.rate = None
+        self.physical = [None, None]
+        self.speed = [0, 0]
+        self.last = [0, 0]
+        self.at = time.monotonic()
+
+    @property
+    def mobile(self):
+        return self.row["kind"] != "Wi-Fi"
+
+    def update(self, row, now):
+        elapsed = now - self.at
+        self.physical = [round((row[k]-self.row[k])*8e-6/elapsed, 3)
+                         if elapsed > 0 and row[k] >= self.row[k] else None for k in ("rx","tx")]
+        self.row, self.at = row, now
+
+    def tick(self, elapsed):
+        self.speed = [(n-old)*8e-6/elapsed for n, old in zip((self.down, self.up), self.last)]
+        self.last = [self.down, self.up]
+        if self.speed[0] > .1:
+            self.rate = self.speed[0] if self.rate is None else .75*self.rate + .25*self.speed[0]
+
+    def weight(self):
+        return min(4, max(1, (self.rate or 2)**.5)) / (1+self.active)
+
+    async def connect(self, addr):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.setblocking(False)
+            if sys.platform == 'win32' and self.row['index']:
+                # IP_UNICAST_IF takes a network-order interface index on Windows.
+                sock.setsockopt(socket.IPPROTO_IP, 31, struct.pack("!I", self.row["index"]))
+            sock.bind((self.row["ip"], 0))
+            await aio.get_running_loop().sock_connect(sock, addr)
+            return await aio.open_connection(sock=sock)
+        except BaseException:
+            sock.close()
+            raise
+
+
+class Pool:
+    def __init__(self, ledger):
+        self.links = {}
+        self.ledger = ledger
+        self.history = []
+        self.view_until = 0
+        self.total = [0, 0]
+        self.ready = aio.Event()
+
+    def update(self, rows):
+        links = {}
+        for row in rows:
+            key = row['id'], row['index'], row['ip'], row['name'], row['kind']
+            link = self.links.get(key)
+            if link:
+                link.update(row, time.monotonic())
+            else:
+                link = Link(row)
+                if link.mobile:
+                    link.budget = self.ledger.phone(hashlib.sha256(row["id"].encode()).hexdigest())
+            links[key] = link
+        self.links = links
+        self.ready.set()
+
+    def eligible(self, link):
+        return not link.mobile or link.budget.refresh() != 0
+
+    def choose(self, tried):
+        candidates = [x for x in self.links.values() if x not in tried and self.eligible(x)]
+        if not candidates:
+            raise ConnectionError("No usable path")
+        candidates = [x for x in candidates if x.until <= time.monotonic()] or candidates
+        for x in candidates:
+            x.credit += x.weight()
+        chosen = max(candidates, key=lambda x: x.credit)
+        chosen.credit -= sum(x.weight() for x in candidates)
+        return chosen
+
+    async def dial(self, addresses):
+        tried = set()
+        while True:
+            link = self.choose(tried)
+            tried.add(link)
+            link.active += 1
+            try:
+                for addr in addresses[:2]:
+                    try:
+                        streams = await aio.wait_for(link.connect(addr), 5)
+                        link.until = 0
+                        return link, streams
+                    except OSError:
+                        continue
+                link.until = time.monotonic() + 8
+            except BaseException:
+                link.active -= 1
+                raise
+            link.active -= 1
+
+    async def pump(self, reader, writer, link, direction):
+        while data := await aio.wait_for(reader.read(CHUNK), 300):
+            if link not in self.links.values():
+                raise ConnectionError("Adapter removed")
+            if link.mobile:
+                link.budget.charge(len(data))
+            writer.write(data)
+            await aio.wait_for(writer.drain(), 30)
+            if direction == 0:
+                link.down += len(data)
+            else:
+                link.up += len(data)
+            self.total[direction] += len(data)
+        if writer.can_write_eof():
+            writer.write_eof()
+
+    async def proxy(self, reader, writer):
+        link = remote = None
+        try:
+            method, target, _ = await request(reader)
+            host = urlsplit("//"+target)
+            if (method != "CONNECT" or host.port != 443 or not host.hostname or
+                    host.username is not None or host.path or host.query or host.fragment):
+                raise ValueError()
+            addresses = await resolve(host.hostname)
+            link, (upstream, remote) = await self.dial(addresses)
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            async with aio.TaskGroup() as tasks:
+                sending = tasks.create_task(self.pump(reader, remote, link, 1))
+                await self.pump(upstream, writer, link, 0)
+                sending.cancel()
+        except (ValueError, OSError, aio.IncompleteReadError, aio.LimitOverrunError, ExceptionGroup):
+            if not remote:
+                writer.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+        finally:
+            if link:
+                link.active -= 1
+            if remote:
+                remote.close()
+            writer.close()
+
+    async def tick(self):
+        prev = time.monotonic()
+        last = self.total.copy()
+        while True:
+            await aio.sleep(1)
+            now = time.monotonic()
+            for x in self.links.values():
+                x.tick(now-prev)
+            self.history.append([round((a-b)*8e-6/(now-prev), 4) for a,b in zip(self.total,last)])
+            self.history = self.history[-90:]
+            prev, last = now, self.total.copy()
+
+    def status(self):
+        return dict(ready=self.ready.is_set(), history=self.history, total=self.total,
+                    links=[dict(name=x.row['name'], kind=x.row['kind'], quality=x.row['quality'],
+                                active=x.active, down=x.down, up=x.up, speed=x.speed,
+                                quota=x.budget.status() if x.mobile else None,
+                                physical=x.physical, state="Limit reached" if not self.eligible(x)
+                                else "Retrying" if x.until > time.monotonic() else "In use" if x.active else "Ready")
+                           for x in self.links.values()])
+
+    async def dashboard(self, reader, writer):
+        try:
+            method, path, headers = await request(reader)
+            if headers.get("host") != f"{LOCAL}:{UI}":
+                return
+            if method == "POST" and path == "/api/quota":
+                if (headers.get("origin") != f"http://{LOCAL}:{UI}" or
+                        headers.get("content-type") != "application/json" or "transfer-encoding" in headers):
+                    raise ValueError()
+                length = int(headers.get("content-length","0"))
+                if not 1 <= length <= 256:
+                    raise ValueError()
+                data = json.loads(await aio.wait_for(reader.readexactly(length),3))
+                if not isinstance(data,dict) or set(data) != {"key","mb"} or not isinstance(data["key"],str):
+                    raise ValueError()
+                budget = self.ledger.phones.get(data["key"])
+                if not budget:
+                    raise ValueError()
+                budget.set_limit(data["mb"])
+                body, mime = json.dumps(budget.status()).encode(), "application/json"
+            elif method != "GET":
+                raise ValueError()
+            elif path == "/api/status":
+                self.view_until = time.monotonic()+10
+                body, mime = json.dumps(self.status()).encode(), "application/json"
+            elif path in ("/", "/view.js", "/style.css"):
+                name, mime = {"/": ("index.html","text/html"), "/view.js": ("view.js","text/javascript"),
+                              "/style.css": ("style.css","text/css")}[path]
+                body = (HERE/name).read_bytes()
+            else:
+                writer.write(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+                return
+            writer.write((f"HTTP/1.1 200 OK\r\nContent-Type: {mime}; charset=utf-8\r\n"
+                          "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"
+                          f"Cache-Control: no-store\r\nConnection: close\r\nContent-Length: {len(body)}\r\n\r\n").encode()+body)
+            await writer.drain()
+        except (OSError, ValueError, aio.IncompleteReadError, aio.LimitOverrunError, sqlite3.Error):
+            writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+        finally:
+            writer.close()
+
+
+async def request(reader):
+    raw = await aio.wait_for(reader.readuntil(b"\r\n\r\n"), 8)
+    first, *headers = raw.decode("latin1").split("\r\n")
+    method, path, version = first.split()
+    fields = {}
+    for line in headers:
+        if not line:
+            continue
+        name, sep, value = line.partition(":")
+        name = name.lower()
+        if not sep or name in ("host","origin","content-length","content-type") and name in fields:
+            raise ValueError()
+        fields[name] = value.strip()
+    return method, path, fields
+
+
+async def resolve(host):
+    addresses = await aio.wait_for(aio.get_running_loop().getaddrinfo(
+        host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM), 6)
+    valid = []
+    for *_, addr in addresses:
+        ip = ipaddress.ip_address(addr[0])
+        if ip.is_global and not ip.is_multicast:
+            valid.append(addr)
+    if not valid:
+        raise ValueError("Public IPv4 required")
+    return valid
+
+
+async def watch(pool, phones):
+    while True:
+        proc = await aio.create_subprocess_exec(str(HERE.parent/"build"/"Links.exe"), *phones,
+                                                env=dict(os.environ, MERGE_PARENT_PID=str(os.getpid())),
+                                                stdin=aio.subprocess.PIPE, stdout=aio.subprocess.PIPE, creationflags=0x08000000)
+        try:
+            while data := await aio.wait_for(proc.stdout.readline(), 15):
+                pool.update(json.loads(data))
+                proc.stdin.write(b"probe\n" if time.monotonic() < pool.view_until else b"idle\n")
+                await proc.stdin.drain()
+        except (OSError, ValueError):
+            pass
+        finally:
+            pool.update([])
+            pool.ready.clear()
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            await proc.wait()
+        await aio.sleep(2)
+
+
+async def run(phones, limit):
+    root = Path(os.environ["LOCALAPPDATA"])/"WiFiMerge"
+    root.mkdir(exist_ok=True)
+    pool = Pool(Ledger(root/"daily.sqlite", limit))
+    async with (await aio.start_server(pool.proxy, LOCAL, PROXY) as proxy,
+                await aio.start_server(pool.dashboard, LOCAL, UI) as ui):
+        async with aio.TaskGroup() as tasks:
+            tasks.create_task(watch(pool, phones))
+            tasks.create_task(pool.tick())
+            tasks.create_task(proxy.serve_forever())
+            tasks.create_task(ui.serve_forever())
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--phone", action="append", default=[], help="Additional phone adapter alias")
+    parser.add_argument("--mobile-mb", type=int, default=5, help="Daily MB per phone, -1 for unlimited")
+    args = parser.parse_args()
+    if not -1 <= args.mobile_mb <= 1000000:
+        parser.error("Invalid allowance")
+    aio.run(run(args.phone, None if args.mobile_mb == -1 else args.mobile_mb*1000000))
