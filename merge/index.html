@@ -14,7 +14,7 @@
 <canvas aria-label="Download and upload rates over the last 90 seconds" height="155"></canvas>
 <div class="row"><small id="total"></small><small id="scale"></small></div></section>
 <section><h2>Mobile data today</h2><div class="money"><b id="used">—</b> MB</div>
-<p id="limit"></p><p>Limits apply per phone adapter. Usage includes proxy bytes and restart reservations for connected phones. Resets at local midnight.</p></section>
+<p id="limit"></p><div id="limits"></div><p>Limits apply per phone adapter. Usage includes proxy bytes and restart reservations for connected phones. Resets at local midnight.</p></section>
 </div>
 <div class="row intro"><h2>Connected adapters</h2><small>Quality · last 20 pings</small></div>
 <div id="cards"></div>
@@ -23,10 +23,10 @@
 <template id="card"><section>
 <div class="row"><strong></strong><span class="pill"></span></div>
 <p class="meta"></p>
+<div class="quota" hidden><div class="row"><span></span><button type="button">Daily limit</button></div><progress max="1" value="0" aria-label="Daily proxy allowance used"></progress></div>
 <div class="rates"><div><label>↓ Proxy</label><b></b> Mbps</div><div><label>↑ Proxy</label><b></b> Mbps</div></div>
 <div class="stats"><div>Ping<strong></strong></div><div>Jitter<strong></strong></div><div>Loss<strong></strong></div></div>
 <div class="details"></div><div class="usage"></div>
-<div class="quota" hidden><p></p><progress max="1" value="0" aria-label="Daily proxy allowance used"></progress><button>Daily limit</button></div>
 </section></template>
 <dialog><form id="quota">
 <h2 id="phone"></h2>

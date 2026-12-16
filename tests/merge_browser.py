@@ -45,6 +45,13 @@ with sync_playwright() as p:
     page.wait_for_selector("text=Phone B",timeout=6000)
     assert page.locator("#cards section").count()==4
     assert page.locator("#down").inner_text()=="12.00"
+    assert page.locator('#limits button').count()==2
+    page.locator('#limits button').first.focus()
+    page.wait_for_timeout(1900)
+    assert page.locator('#limits button:focus').count()==1
+    page.locator('#limits button').first.click()
+    assert page.locator('#amount').input_value()=='50'
+    page.locator('#cancel').click()
     page.evaluate("document.querySelector('#status').textContent='● Demo · sample data'")
     if "--screenshot" in sys.argv:
         page.screenshot(path=str(Path(__file__).resolve().parents[1]/"docs"/"merge.png"),full_page=True)

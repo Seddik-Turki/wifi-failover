@@ -14,7 +14,9 @@ dialog::backdrop{background:#0009}
 #amount{font:inherit;width:100%;padding:8px;margin:12px 0}
 dialog .row,.quota{margin-top:16px}
 button[type=submit]{background:var(--a);color:var(--bg)}
-.quota button{margin-top:8px}
+#limits{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.quota button,#limits button{border-color:var(--a);color:var(--a);font-weight:600;overflow-wrap:anywhere}
+.quota span{font-size:14px}
 progress[hidden]{display:none}
 .intro{margin:24px 0 16px}
 h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,36px);letter-spacing:-1px}h2{font-size:18px}

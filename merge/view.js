@@ -51,6 +51,7 @@ function chart(history){
   });
 }
 function render(data){
+  const focused=document.activeElement?.dataset?.quotaFocus;
   latest=data;
   const links=data.links, active=links.filter(l=>l.active).length;
   $('#status').textContent=data.ready ? '● Live · '+new Date().toLocaleTimeString() : 'Waiting for adapter scanner…';
@@ -60,12 +61,19 @@ function render(data){
   $('#total').textContent='Session ↓ '+mb(data.total[0])+' MB   ↑ '+mb(data.total[1])+' MB';
   const phones=links.filter(l=>l.quota);
   $('#used').textContent=mb(phones.reduce((n,l)=>n+l.quota.used,0));
-  $('#limit').textContent=phones.length+' phones connected · '+phones.filter(l=>l.quota.limit==null).length+' unlimited';
+  $('#limit').textContent=phones.length+' phone'+(phones.length===1?'':'s')+' connected · '+phones.filter(l=>l.quota.limit==null).length+' unlimited';
+  $('#limits').replaceChildren(...phones.map(l=>{
+    const button=document.createElement('button');
+    button.dataset.quotaFocus='summary-'+l.quota.key;
+    button.textContent=l.name+' · Daily limit · '+(l.quota.limit==null?'Unlimited':l.quota.limit/1e6+' MB');
+    button.onclick=()=>edit(l);
+    return button;
+  }));
   chart(data.history);
   $('#cards').replaceChildren(...links.map(l=>{
     const card=$('#card').content.cloneNode(true);
     const put=(s,t)=>card.querySelector(s).textContent=t;
-    put('strong',l.name);put('.pill',l.state);
+    put('strong',l.quota?(l.kind==='Phone'?'Phone':l.kind+' phone')+' · '+l.name:l.name);put('.pill',l.state);
     const q=l.quality||{};
     put('.meta',l.kind+' · '+l.active+' tunnels · '+(q.error?'Ping unavailable':(q.samples||0)+' samples'));
     card.querySelectorAll('b').forEach((b,i)=>b.textContent=fmt(l.speed[i]));
@@ -75,15 +83,18 @@ function render(data){
     if(l.quota){
       const {used,limit,remaining}=l.quota;
       card.querySelector('.quota').hidden=false;
-      put('.quota p',mb(used)+' MB today · '+(limit==null?'Unlimited':mb(remaining)+' of '+mb(limit)+' MB left'));
+      put('.quota span',mb(used)+' MB today · '+(limit==null?'Unlimited':mb(remaining)+' of '+mb(limit)+' MB left'));
       const bar=card.querySelector('progress');
       bar.hidden=limit==null;
       bar.value=limit ? Math.min(1,used/limit) : 1;
-      card.querySelector('button').onclick=()=>edit(l);
+      const button=card.querySelector('button');
+      button.dataset.quotaFocus='card-'+l.quota.key;
+      button.onclick=()=>edit(l);
     }
     return card;
   }));
   if(!links.length) $('#cards').textContent='Waiting for a Wi-Fi or tethering adapter with an IPv4 gateway.';
+  if(focused) Array.from(document.querySelectorAll('[data-quota-focus]')).find(b=>b.dataset.quotaFocus===focused)?.focus({preventScroll:true});
 }
 async function refresh(){
   try{
