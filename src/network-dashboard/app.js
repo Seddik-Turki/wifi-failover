@@ -306,29 +306,48 @@ refresh();
 
 const mergeApi = "http://127.0.0.1:48178/api/";
 const quotaDialog = byId("quota-dialog");
-const unlimited = byId("quota-unlimited");
 const amount = byId("quota-mb");
+const choices = document.querySelector(".choices");
+const preset = () => choices.querySelector("input:checked").value;
+function selectCap(value) {
+  const match = Array.from(choices.querySelectorAll("input")).find(x=>x.value===String(value));
+  (match || choices.querySelector('[value="custom"]')).checked = true;
+  amount.value = match ? "" : value;
+  amount.required = !match || value==="custom";
+}
+choices.onchange = () => {
+  const custom = preset()==="custom";
+  amount.required = custom;
+  if (custom) amount.focus();
+  else amount.value = "";
+};
+amount.oninput = () => {
+  choices.querySelector('[value="custom"]').checked = true;
+  amount.required = true;
+};
+function selectedMB() {
+  const value = preset();
+  return value==="unlimited" ? null : value==="custom" ? amount.valueAsNumber : Number(value);
+}
 let quotaKey, mergeRequest = 0;
 function editLimit(link) {
   quotaKey = link.quota.key;
   byId("quota-title").textContent = "Daily limit · " + link.name;
-  unlimited.checked = amount.disabled = link.quota.limit == null;
-  amount.value = unlimited.checked ? "" : link.quota.limit / 1e6;
+  selectCap(link.quota.limit == null ? "unlimited" : link.quota.limit / 1e6);
   byId("quota-error").textContent = "";
   quotaDialog.showModal();
 }
-unlimited.onchange = () => { amount.disabled = unlimited.checked; };
 byId("quota-cancel").onclick = () => quotaDialog.close();
 byId("quota-form").onsubmit = async event => {
   event.preventDefault();
-  const mb = unlimited.checked ? null : amount.valueAsNumber;
+  const mb = selectedMB();
   if (mb !== null && !Number.isInteger(mb)) return;
   try {
     const response = await fetch(mergeApi+"quota", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({key:quotaKey,mb}),signal:AbortSignal.timeout(4000)
     });
-    if (!response.ok) throw Error();
+    if (!response.ok || (await response.json()).limit !== (mb===null?null:mb*1e6)) throw Error();
     quotaDialog.close();
     await loadMerge();
   } catch { byId("quota-error").textContent = "Couldn't save. Check that Merge is running."; }
@@ -337,7 +356,7 @@ function limitButton(link, short) {
   const button = document.createElement("button");
   const cap = link.quota.limit;
   button.textContent = short ? "Daily limit" :
-    link.name+" · Daily limit · "+(cap == null ? "Unlimited" : cap/1e6+" MB");
+    link.name+" · Daily limit · "+(cap == null ? "Unlimited" : cap===0 ? "Paused" : cap%1e9===0 ? cap/1e9+" GB" : cap/1e6+" MB");
   button.dataset.control = (short ? "cell-" : "summary-")+link.quota.key;
   button.onclick = () => editLimit(link);
   return button;

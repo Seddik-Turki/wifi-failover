@@ -55,7 +55,9 @@ Each worker fetches 512 KiB at a time. Faster connections pick up more pieces as
 
 ### Set a daily limit for each phone
 
-Open **Daily limit** on the phone's dashboard card. Enter a whole number of MB (decimal), select **Unlimited**, or enter zero to pause forwarding through that phone. Changes take effect immediately. Reaching the limit can interrupt a transfer. The counter resets at local midnight.
+Open **Daily limit** at the top of the dashboard or on the matching phone card. Choose 256 MB, 512 MB, 1 GB, 2 GB, 5 GB or 10 GB. You can also type a custom amount in whole MB, even when Unlimited is selected. One GB equals 1,000 MB.
+
+Choose **Unlimited** to remove the cap or **Pause** (zero MB) to stop proxy traffic on that phone. Select **Save limit** to apply the change. Reaching the limit can interrupt a transfer. The counter resets at local midnight.
 
 Merge saves the setting in a local SQLite database using the Windows adapter ID. Check the card after changing USB ports, reinstalling a driver or switching phones. Windows can give the same phone a new ID, and two phones that reuse an adapter share its limit.
 

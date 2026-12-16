@@ -75,14 +75,20 @@ with sync_playwright() as p:
     saved=[]
     def save(route):
         saved.append(route.request.post_data_json)
-        route.fulfill(json={})
+        value=saved[-1]["mb"]
+        route.fulfill(json={"limit":None if value is None else value*1000000})
     page.route("**/api/quota",save)
-    page.locator('.quota button:visible').last.click()
-    page.locator('#unlimited').uncheck()
-    page.locator('#amount').fill('125')
-    page.locator('button[type=submit]').click()
-    page.wait_for_selector('dialog', state='hidden')
-    assert saved==[dict(key="3",mb=125)]
+    for value in [512,1000,2000,5000,10000,256,0,125,None]:
+        page.locator('.quota button:visible').last.click()
+        if value==125:
+            page.locator('#amount').fill('125')
+            assert page.locator('[value="custom"]').is_checked()
+        else:
+            choice='unlimited' if value is None else str(value)
+            page.locator(f'.choices input[value="{choice}"]').check()
+        page.locator('button[type=submit]').click()
+        page.wait_for_selector('dialog', state='hidden')
+        assert saved[-1]==dict(key="3",mb=value)
     page.locator("#theme").click()
     assert page.locator("html").get_attribute("class")=="light"
     page.set_viewport_size(dict(width=360,height=780))

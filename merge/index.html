@@ -30,9 +30,21 @@
 </section></template>
 <dialog><form id="quota">
 <h2 id="phone"></h2>
-<p>Daily proxy limit in MB · 0 pauses forwarding</p>
-<input id="amount" type="number" aria-label="Daily MB" min="0" max="1000000" step="1" required>
-<label><input id="unlimited" type="checkbox"> Unlimited</label>
+<p>Choose a daily allowance or type a custom amount. Resets at local midnight.</p>
+<fieldset class="choices" aria-label="Daily allowance">
+<label><input type="radio" name="cap" value="unlimited"><span>Unlimited</span></label>
+<label><input type="radio" name="cap" value="0"><span>Pause</span></label>
+<label><input type="radio" name="cap" value="256"><span>256 MB</span></label>
+<label><input type="radio" name="cap" value="512"><span>512 MB</span></label>
+<label><input type="radio" name="cap" value="1000"><span>1 GB</span></label>
+<label><input type="radio" name="cap" value="2000"><span>2 GB</span></label>
+<label><input type="radio" name="cap" value="5000"><span>5 GB</span></label>
+<label><input type="radio" name="cap" value="10000"><span>10 GB</span></label>
+<label><input type="radio" name="cap" value="custom"><span>Custom</span></label>
+</fieldset>
+<label class="custom-cap">Custom amount in MB
+<input type="number" id="amount" placeholder="e.g. 750" min="0" max="1000000" step="1" inputmode="numeric"></label>
+<small>1 GB = 1,000 MB. Pause stops proxy traffic on this adapter.</small>
 <p>Applies to this Windows adapter. Lowering the limit can interrupt transfers. Other apps and network overhead can still consume data.</p>
 <p role="alert" id="error"></p>
 <div class="row"><button type="button" id="cancel">Cancel</button><button type="submit">Save limit</button></div>

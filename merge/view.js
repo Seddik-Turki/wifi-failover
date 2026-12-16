@@ -3,23 +3,44 @@ const fmt = (x, digits=2) => x == null ? '—' : x.toFixed(digits);
 const mb = x => fmt(x/1e6);
 const unit = (n,u) => n == null ? '—' : fmt(n,1)+' '+u;
 let latest;
+const amount = $('#amount');
+const choices = document.querySelector(".choices");
+const preset = () => choices.querySelector("input:checked").value;
+function selectCap(value) {
+  const match = Array.from(choices.querySelectorAll("input")).find(x=>x.value===String(value));
+  (match || choices.querySelector('[value="custom"]')).checked = true;
+  amount.value = match ? "" : value;
+  amount.required = !match || value==="custom";
+}
+choices.onchange = () => {
+  const custom = preset()==="custom";
+  amount.required = custom;
+  if (custom) amount.focus();
+  else amount.value = "";
+};
+amount.oninput = () => {
+  choices.querySelector('[value="custom"]').checked = true;
+  amount.required = true;
+};
+function selectedMB() {
+  const value = preset();
+  return value==="unlimited" ? null : value==="custom" ? amount.valueAsNumber : Number(value);
+}
 function edit(link){
   $('#phone').textContent=link.name;
   $('#quota').dataset.key=link.quota.key;
-  $('#amount').value=link.quota.limit==null?'':link.quota.limit/1e6;
-  $('#amount').disabled=$('#unlimited').checked=link.quota.limit==null;
+  selectCap(link.quota.limit==null?'unlimited':link.quota.limit/1e6);
   $('#error').textContent='';
   $('dialog').showModal();
 }
-$('#unlimited').onchange=()=>{ $('#amount').disabled=$('#unlimited').checked; };
 $('#cancel').onclick=()=>$('dialog').close();
 $('#quota').onsubmit=async event=>{
   event.preventDefault();
-  const key=$('#quota').dataset.key, mb=$('#unlimited').checked?null:$('#amount').valueAsNumber;
+  const key=$('#quota').dataset.key, mb=selectedMB();
   if(mb!==null && !Number.isInteger(mb)) return;
   try{
     const r=await fetch('/api/quota',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,mb})});
-    if(!r.ok) throw Error();
+    if(!r.ok || (await r.json()).limit !== (mb===null?null:mb*1e6)) throw Error();
     $('dialog').close();
     render(await (await fetch('/api/status')).json());
   }catch{ $('#error').textContent='Could not confirm the saved limit. Check the dashboard.'; }
@@ -65,7 +86,8 @@ function render(data){
   $('#limits').replaceChildren(...phones.map(l=>{
     const button=document.createElement('button');
     button.dataset.quotaFocus='summary-'+l.quota.key;
-    button.textContent=l.name+' · Daily limit · '+(l.quota.limit==null?'Unlimited':l.quota.limit/1e6+' MB');
+    const cap=l.quota.limit;
+    button.textContent=l.name+' · Daily limit · '+(cap==null?'Unlimited':cap===0?'Paused':cap%1e9===0?cap/1e9+' GB':cap/1e6+' MB');
     button.onclick=()=>edit(l);
     return button;
   }));
