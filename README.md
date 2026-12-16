@@ -1,37 +1,61 @@
 # Wi-Fi Merge and Failover for Windows
 
-Use several Wi-Fi adapters and tethered phones at once. **Merge Browser** spreads independent HTTPS connections across available paths. **Merge Download** fetches different byte ranges of one compatible file concurrently and reassembles it locally. Both work without a relay subscription. The [original failover mode](#legacy-failover-mode) remains available separately.
+If your laptop has Wi-Fi and a tethered phone, you can use both at once. You can also add more phones or plug in a USB Wi-Fi adapter to join another network.
+
+Choose **Merge** if you want to use several connections at the same time. Merge Browser spreads separate HTTPS connections across them. Merge Download splits a compatible file into pieces, downloads them in parallel and puts the file back together on your PC. Neither tool needs a relay subscription.
+
+If you'd prefer to save mobile data for when Wi-Fi stops working, see [legacy failover mode](#legacy-failover-mode). Bluetooth standby is the more conservative option. USB failover can also switch when Wi-Fi gets slow.
 
 ![Merge dashboard with two Wi-Fi adapters and two phones, simulated example](docs/merge.png)
 
-The screenshot shows synthetic data. See [live transfer measurements and test coverage](docs/merge-validation.md) for what was verified with real hardware.
+The screenshot uses sample data. In the [live tests](docs/merge-validation.md), Wi-Fi and a USB phone both carried parts of the same 1.82 MB file. The file matched the publisher's checksum every time.
 
-## Start merging
+Wi-Fi alone took 0.79 seconds with curl. The two timed Merge downloads took 1.15 and 1.26 seconds, including Python startup and checksum verification. The runs measured different amounts of work. For small files, opening extra connections can cost more time than it saves.
 
-Use Windows 11 x64 with Windows PowerShell 5.1 or PowerShell 7, the .NET Framework 4.x compiler, Microsoft Edge and Python 3.11+ with pythonw and Tk. No third-party Python package is required at runtime. Run the following from the repository root as your ordinary Windows user.
+## Set up Merge
 
-1. Join each Wi-Fi adapter to an authorized network. A USB Wi-Fi adapter provides another radio. Independent internet uplinks work best. Connecting both radios to one congested router may offer little benefit.
-2. Enable tethering on each phone. Each needs its own Windows adapter with an IPv4 address and gateway. Check that mobile data is the intended upstream. A Bluetooth PAN exposing one Windows interface counts as one path.
-3. Review the scripts, then run the installer. No need to install the legacy worker.
+You'll need Windows 11 x64, Windows PowerShell 5.1 or PowerShell 7, the .NET Framework 4.x compiler, Microsoft Edge and Python 3.11+ with pythonw and Tk. Merge uses the Python standard library. You can skip the legacy worker.
+
+1. Connect each Wi-Fi adapter to a network you have permission to use. For the best chance of a speed gain, pick networks with separate internet connections. Two radios on the same busy router still share its bandwidth.
+2. Turn on tethering and check that each phone is using the internet connection you intend to share. Windows needs to show a separate adapter with an IPv4 address and gateway for each link. A Bluetooth PAN that appears as one adapter counts as one link.
+3. Review the scripts. From the repository root, run these commands in PowerShell as your regular Windows user.
 
 ~~~powershell
 Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
 .\Install-Merge.ps1
 ~~~
 
-Open **Merge Browser** on the desktop to browse through a separate Edge profile. **Merge Dashboard** opens [the local monitor](http://127.0.0.1:48178/). **Merge Download** accepts a direct HTTPS URL and an optional SHA-256. Choose a fresh filename on a drive supporting hard links, such as NTFS. The downloader checks the strong ETag, exact ranges, size and optional hash before publishing the file. It refuses redirects, changed files and servers that ignore ranges. It does not import cookies. For the command line, use the same running proxy with the following syntax.
+### Which desktop shortcut should I use?
+
+| Shortcut | When to use it |
+| --- | --- |
+| Merge Browser | Browse with a separate Edge profile that uses the proxy. Your usual browser settings stay the same. |
+| Merge Dashboard | Open [the local monitor](http://127.0.0.1:48178/) to see how much traffic each connection carries or change a phone's daily limit. |
+| Merge Download | Download a file from a direct HTTPS link. If the publisher provides a SHA-256 checksum, enter it to verify the result. |
+
+### Download a file
+
+Choose a new filename on a drive that supports hard links, such as NTFS. The server must support byte ranges and provide a strong ETag so the downloader can tell if the file changes. Merge Download checks each range, the final size and any checksum you supplied before saving the result. It stops if the server redirects the request, ignores the range or changes the file. It doesn't use your browser cookies, so a link that requires a signed-in session may fail.
+
+To use the command line, leave the proxy running and set the URL and publisher hash first. If you don't have a hash, omit the hash option.
 
 ~~~powershell
 python merge/download.py "$url" "new-file.bin" --workers 6 --sha256 "$publisherHash"
 ~~~
 
-Set the URL and publisher hash first. Omit the hash option if none is available. Each worker requests 512 KiB at a time and faster connections pick up more work. A file smaller than a chunk has one data request. A failed connection can retry its chunk twice. Avoid installing an update during a transfer.
+Each worker fetches 512 KiB at a time. Faster connections pick up more pieces as they finish. A file smaller than one piece takes a single data request. If a connection fails, the worker can retry that piece twice. Wait for downloads to finish before updating Merge.
 
-### Choose phone limits
+### Set a daily limit for each phone
 
-Select **Daily limit** on a phone card. Enter whole decimal MB, choose **Unlimited**, or set zero to pause proxy forwarding on that phone. The choice takes effect immediately and persists in a local SQLite database across reconnects and restarts. Each Windows adapter ID has its own limit. A new driver or USB port may create a new identity. Two phones reusing the same Windows adapter share its settings. Check the card after a swap.
+Open **Daily limit** on the phone's dashboard card. Enter a whole number of MB (decimal), select **Unlimited**, or enter zero to pause forwarding through that phone. Changes take effect immediately. Reaching the limit can interrupt a transfer. The counter resets at local midnight.
 
-New phone adapters default to 5 MB per day for initial testing. Re-run the installer to change the default for adapters without an explicit saved setting. Supply all custom aliases on each install. Wi-Fi is unmetered unless you explicitly mark a radio as a phone, for example when it joins a mobile hotspot.
+Merge saves the setting in a local SQLite database using the Windows adapter ID. Check the card after changing USB ports, reinstalling a driver or switching phones. Windows can give the same phone a new ID, and two phones that reuse an adapter share its limit.
+
+The installer defaults to 5 MB per day for each new phone adapter so you can test with a small allowance. To change that default, rerun the installer. Limits you've already saved on individual cards take precedence.
+
+Merge recognizes standard Wi-Fi, Bluetooth, RNDIS and common Apple tether descriptions. Use -Phone for any tether it misses. Wi-Fi counts as unmetered by default, so include a Wi-Fi adapter here if it connects to a phone hotspot. Supply all custom aliases each time you install.
+
+The first example sets a 500 MB daily default and treats both named adapters as phones. The second sets the default to unlimited.
 
 ~~~powershell
 # Choose one example. Use the actual Windows names on your computer.
@@ -39,37 +63,55 @@ New phone adapters default to 5 MB per day for initial testing. Re-run the insta
 .\Install-Merge.ps1 -MobileMB -1
 ~~~
 
-The second example defaults to unlimited. The scanner automatically recognizes standard Wi-Fi, Bluetooth, RNDIS and common Apple tether descriptions. Use -Phone for unrecognized tethers. Usage resets at local midnight. The proxy counts both directions including TLS records and reserves up to 256 KiB ahead per phone for crash recovery. Restarting can count unused reserved bytes. Hitting the limit can close an existing tunnel. **This is a forwarding limit, not a carrier billing cap.** Buffered packets, retries, pings, DNS, direct apps, other proxies and legacy failover traffic can consume additional mobile data.
+**Your carrier may count more data than the dashboard shows.** The proxy counts uploads and downloads, including TLS records. Buffered packets, retries, pings, DNS requests and traffic from other apps, proxies or the legacy failover worker can use additional data.
 
-### How it works
+For crash recovery, Merge reserves up to 256 KiB per phone in advance. After a restart, your counter can include unused bytes from that reservation.
 
-The engine binds each outbound TCP socket to a source address and Windows interface index. It distributes new tunnels using recent throughput and active tunnel counts, temporarily deprioritizes failed paths and retries other links. A scanner refreshes every four seconds. ICMP probes to 1.1.1.1 run while the dashboard requests status and briefly afterwards. Tiles distinguish adapter-wide rates from proxy rates. The chart covers 90 one-second samples. Ping is the latest reply, jitter averages differences between consecutive successful replies, and loss counts misses over up to 20 probes. ICMP filtering can affect these readings.
+### How Merge chooses a connection
 
-This is application-level aggregation. One existing TLS stream stays on its original link. Sites using one HTTP/2 connection may see little change. Some services dislike changing public IPs. Use your ordinary browser for those. Transparent bonding of arbitrary encrypted streams requires a cooperating remote endpoint. Small files can be slower because of extra handshakes and slow chunks.
+The scanner checks for adapters every four seconds. For each new tunnel, Merge weighs recent throughput against how many tunnels each adapter already has. It binds the outbound TCP socket to the chosen source address and Windows interface index. If a connection fails, Merge tries another link and gives the failed one lower priority for a while.
 
-The HTTP CONNECT proxy listens on 127.0.0.1 port 48179 for public IPv4 destinations on port 443. Other compatible apps can opt in by setting their HTTPS proxy to http://127.0.0.1:48179. Plain HTTP, UDP, IPv6, DNS resolution and apps ignoring the proxy use normal routing. The installer leaves Windows routes, firewall and default browser settings alone. Both listeners are local to the laptop and assume trusted local users. The dashboard checks the host, origin and JSON type on quota changes. Local programs can access the proxy and API.
+An open TLS stream stays on its original link. A site that sends everything over one HTTP/2 connection may see little benefit. Splitting an arbitrary encrypted stream across links requires a cooperating server at the other end. Even with parallel downloads, one slow piece can delay the whole file. If a site objects to your public IP changing between requests, use your usual browser.
+
+### Read the Merge dashboard
+
+The chart shows the last 90 seconds of proxy traffic in one-second samples. Each card also shows traffic across the whole adapter, including other apps. If your usual browser is busy while Merge Browser is closed, the adapter can show activity even when the proxy reads zero.
+
+While the dashboard requests updates and briefly afterwards, Merge sends ICMP probes to 1.1.1.1. Ping shows the latest round trip. Jitter averages the change between consecutive successful replies. Loss shows the percentage of missed replies over the last 20 probes or fewer. A network that filters ICMP can show missed replies even when websites load.
+
+### Use the proxy in other apps
+
+Set the app's HTTPS proxy to http://127.0.0.1:48179. The HTTP CONNECT proxy accepts public IPv4 destinations on port 443. An IPv6-only site won't load through this proxy. Traffic sent outside the proxy follows normal Windows routing, including plain HTTP, UDP and DNS lookups.
+
+The installer leaves Windows routes, the firewall and your default browser settings alone. The dashboard and proxy listen only on the laptop. Local programs can use both, so run Merge on a computer where you trust the other users. The dashboard checks the host, origin and JSON content type before accepting quota changes.
 
 ### Startup and removal
 
-The installer copies runtime files to %LOCALAPPDATA%\WiFiMerge and creates a per-user Startup shortcut. It starts after sign-in, including after a restart when Windows allows startup apps. Closing the dashboard leaves merging running. Check Startup Apps if it fails to return. To update, close active downloads and rerun the installer with your preferred defaults. To stop it and remove its shortcuts, close Merge Browser and run the following command.
+The installer copies Merge to %LOCALAPPDATA%\WiFiMerge and adds a shortcut to your Startup folder. After a restart, Merge starts when you sign in. You can close the dashboard and keep using the proxy. If it doesn't start, check Windows Startup Apps.
+
+To update, finish active downloads and run the installer again with your preferred defaults. To stop Merge and remove its shortcuts, close Merge Browser and run this command.
 
 ~~~powershell
 .\Install-Merge.ps1 -Remove
 ~~~
 
-The local Edge profile, binaries and quota database remain for recovery. Delete that folder manually only if you are done with its data. For foreground diagnostics with the installed engine stopped, run .\Build-Merge.ps1 followed by python merge/engine.py. Check the two loopback ports if startup fails.
+The folder still contains the Edge profile, binaries and quota database. Delete it only when you no longer need that data.
+
+If Merge won't start, check whether another program is using port 48178 or 48179. To see errors in the console, stop the installed engine and run .\Build-Merge.ps1 followed by python merge/engine.py.
 
 ## Legacy failover mode
 
-Keep Windows on Wi-Fi while a download is progressing. Use a tethered phone when the internet connection fails, then return to Wi-Fi after it stabilizes. Open the local dashboard to see the active path, recent switches and independent quality measurements for both links.
+Failover gives Windows a preferred connection and a fallback. With Bluetooth tethering, a download that keeps making progress can keep you on Wi-Fi even if the connectivity checks time out. If Wi-Fi fails, the worker switches to the phone and returns to Wi-Fi once it stabilizes. USB has a separate speed policy.
+
+The dashboard shows which link Windows prefers, recent switches and quality readings for each link.
 
 ![Dark dashboard showing an active Wi-Fi connection, a Bluetooth standby connection and a recent download](docs/dark.png)
 
 [Light theme](docs/light.png) · [Narrow layout](docs/mobile.png) · [Test notes](docs/validation.md)
 
-The screenshots use a recorded dashboard response with substitute network and device labels. The chart has gaps when the dashboard was idle.
+These screenshots use a recorded dashboard response with substitute network and device names. Gaps in the chart show when the dashboard was idle.
 
-### What changes on the laptop in failover mode
+### What failover installs
 
 | Component | Behavior |
 | --- | --- |
@@ -78,14 +120,14 @@ The screenshots use a recorded dashboard response with substitute network and de
 | Phone | Windows must already have a Bluetooth PAN or USB tether with an IPv4 gateway. You may need to rejoin the PAN after reboot, sleep or loss of Bluetooth range. |
 | Storage | Installed files, a small current status file and two rotating health logs live under `%ProgramFiles%\Ooredoo Automatic Switch`. The name is retained for upgrade compatibility. No particular carrier is required. |
 
-This is IPv4 failover. Existing TCP connections can stall or reconnect when the external address changes. The combined chart adds observed traffic on both interfaces. It does not bond links into a single faster connection. IPv6 routing stays under Windows control.
+Failover changes the preferred IPv4 route. Windows still handles IPv6. Existing TCP connections may stall or reconnect when your public address changes. The combined chart simply adds traffic from both adapters, so a high total doesn't mean a single connection can use both.
 
 ### Set up failover only
 
-Use a 64-bit Windows 11 computer with Windows PowerShell 5.1, the OS .NET Framework 4.x compiler, Task Scheduler, curl.exe and netsh.exe. The source is intended for a trusted personal PC. Review the scripts before running them with administrative privileges. No Python, Node.js or additional network driver is required.
+Use a trusted 64-bit Windows 11 PC with Windows PowerShell 5.1, the built-in .NET Framework 4.x compiler, Task Scheduler, curl.exe and netsh.exe. You can run failover without Python, Node.js or an extra network driver. Review the scripts before the administrator step.
 
-1. Connect the PC to Wi-Fi. On the phone enable mobile data and Bluetooth tethering. Pair the devices. In **Settings → Bluetooth & devices → Devices**, expand the phone, join its personal area network and choose **Access Point**. [Microsoft Bluetooth network instructions](https://support.microsoft.com/en-us/windows/hardware/bluetooth/connect-to-a-bluetooth-network-in-windows) cover Windows setup. For USB, plug in a data cable and enable USB tethering instead.
-2. In **Windows PowerShell** from the repository root, check the adapter aliases and default routes. Use the exact aliases on your PC. Start with Wi-Fi preferred and one phone transport connected.
+1. Connect the PC to Wi-Fi and enable mobile data on the phone. For USB, plug in a data cable and turn on USB tethering. For Bluetooth, enable Bluetooth tethering and pair the devices. In **Settings → Bluetooth & devices → Devices**, expand the phone, join its personal area network and choose **Access Point**. See [Microsoft's Bluetooth network instructions](https://support.microsoft.com/en-us/windows/hardware/bluetooth/connect-to-a-bluetooth-network-in-windows) for help.
+2. Open Windows PowerShell in the repository root. Check the adapter names and default routes. Start with Wi-Fi as the preferred route and only one phone connection active.
 
 ~~~powershell
 Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
@@ -93,7 +135,7 @@ Get-NetRoute -DestinationPrefix '0.0.0.0/0' |
     Format-Table InterfaceAlias, RouteMetric, InterfaceMetric
 ~~~
 
-3. Build and run the tests as your normal user. Choose **one** build command. The default expects an adapter called Wi-Fi and one recognizable Bluetooth PAN.
+3. As your regular user, choose one build command and then run the tests. The default expects an adapter named Wi-Fi and one recognizable Bluetooth PAN. Use the exact adapter names from your PC.
 
 ~~~powershell
 .\Build.ps1
@@ -105,9 +147,9 @@ Get-NetRoute -DestinationPrefix '0.0.0.0/0' |
 .\tests\Run.ps1
 ~~~
 
-Both phone aliases can be supplied in one build if both adapters are enumerated. Only connect one at a time. The build replaces three interface placeholders with locally discovered GUIDs and compiles Dashboard.exe. Keep the generated `build` directory private. Rebuild after replacing an adapter or reinstalling a driver that changes its GUID. If local policy blocks unsigned scripts, review the code and follow your administrator's policy.
+If Windows lists both phone adapters, you can supply both aliases in one build. Connect only one at a time. The build inserts three interface GUIDs and compiles Dashboard.exe. Keep the generated `build` directory private. Rebuild if you replace an adapter or a driver reinstall changes its GUID. If Windows blocks unsigned scripts, review the code and follow your administrator's policy.
 
-4. From an **administrator Windows PowerShell** in the same directory, install the reviewed local build. The installer copies files into Program Files, creates or updates the boot task and service, and checks the local endpoint. Install while Wi-Fi is primary. The switch refuses upgrades while its temporary metric is on Wi-Fi.
+4. Make sure Wi-Fi is still primary. The installer refuses an upgrade while the worker's temporary metric is active on Wi-Fi. Open Windows PowerShell as administrator in the same directory and install the build you reviewed. The installer copies files into Program Files, creates or updates the boot task and service, then checks the local endpoint.
 
 ~~~powershell
 .\build\Install-PhoneNetwork.ps1
@@ -117,20 +159,21 @@ Invoke-RestMethod http://127.0.0.1:48177/api/status |
     Select-Object version, route, monitorManaged, monitorMode
 ~~~
 
-5. Open [the dashboard](http://127.0.0.1:48177/) or run `build\Open Network Dashboard.cmd`. Allow about two refreshes for the jitter calculation. The default theme is dark. The sun/moon button saves your choice in a local cookie.
+5. Open [the dashboard](http://127.0.0.1:48177/) or run `build\Open Network Dashboard.cmd`. Jitter usually appears after two refreshes. The dashboard starts in dark mode. Use the sun or moon button to switch themes. A local cookie saves your choice.
 
 Optional phone labels can be supplied in `%ProgramFiles%\Ooredoo Automatic Switch\Dashboard\phone.json` as UTF-8 JSON, for example `{"device":"Android phone","carrier":"Mobile network"}`. The dashboard labels them as saved information. The worker reads the Wi-Fi profile name from Windows. Dashboard clock times use Africa/Tunis.
 
-## Bluetooth switching policy
+### When Windows switches to Bluetooth
 
-* With both routes available, check Wi-Fi over HTTPS about every 10 seconds. If the primary check fails, try an independent provider. Confirm phone reachability on demand and periodically while idle.
-* When both Internet probes fail, compare Wi-Fi receive counters across the check. At least 12 KiB and at least 4 KiB/s over a valid interval count as progress. A busy link keeps Wi-Fi primary, clears the outage streak and schedules a later check. The health log records `DownloadHold` separately from successful connectivity.
-* Two consecutive idle failed checks with a responding phone trigger Bluetooth preference. The next confirmation is scheduled after two seconds, plus time for the actual probes. The worker saves the previous Wi-Fi route metric and temporarily sets it to 12001.
-* With Bluetooth preferred, check about every six seconds. Three consecutive healthy Wi-Fi checks restore the saved metric. A vanished or failed phone can accelerate restoration. If Wi-Fi disconnects completely, Windows can use the remaining default route immediately.
-* The worker abstains when an unrelated IPv4 default route is present. A local transfer can keep the receive counter moving even during a real outage. Conversely a stalled or very slow download may fall below the threshold. This is a traffic heuristic, not application inspection.
-* USB retains the separate throughput policy in `Get-Decision`. It can select a materially faster USB connection after repeated slow Wi-Fi samples. USB health and speed probes can use more data than Bluetooth standby checks.
+* With both routes available, the worker checks Wi-Fi over HTTPS about every 10 seconds. If the first provider fails, it tries an independent provider. It checks the phone on demand and periodically while idle.
+* If both probes fail, the worker checks how much data Wi-Fi received during the test. At least 12 KiB at a rate of at least 4 KiB/s over a valid interval counts as progress. The worker keeps Wi-Fi primary, clears the outage streak and checks again later. It logs `DownloadHold` separately from a successful connectivity check.
+* After the first idle failure, the worker schedules another check two seconds later. The probes themselves take additional time. Two consecutive idle failures with a responding phone move traffic to Bluetooth. The worker saves the Wi-Fi route metric and temporarily changes it to 12001.
+* While Bluetooth is preferred, the worker checks about every six seconds. Three consecutive healthy Wi-Fi checks restore the saved metric. If the phone disconnects or fails, the worker can restore it sooner. If Wi-Fi disconnects completely, Windows can use the remaining default route immediately.
+* The worker leaves routing alone when it sees an unrelated IPv4 default route. It measures received bytes across the adapter. A local transfer can keep the counter moving during an internet outage, and a slow or stalled download can fall below the threshold.
 
-## Reading the numbers
+USB follows the throughput policy in `Get-Decision`. After several slow Wi-Fi samples, the worker can select USB if it's substantially faster. USB health and speed checks can use more data than Bluetooth standby checks.
+
+### Reading the failover dashboard
 
 | Reading | Interpretation |
 | --- | --- |
@@ -141,13 +184,15 @@ Optional phone labels can be supplied in `%ProgramFiles%\Ooredoo Automatic Switc
 | Test speed | A manual, source-bound Cloudflare transfer per direction, including setup time. Wi-Fi payload is 5 MB down and 500 kB up. Phone payload is 250 kB down and 100 kB up. Allow five seconds between tests. Small tests are sensitive to latency. |
 | Phone data observed | Upload plus download deltas between readings since the service started. Resets, adapter changes and periods without counters can leave gaps. Use carrier records for billing. |
 
-The page polls about every five seconds while visible. Quality sampling is demand-driven, limited to one in-flight echo per link and at most one new sample every four seconds. A link identity change or a sampling gap over 20 seconds clears the window. Ping, jitter and echo loss never trigger routing decisions. Local clients that poll the API also cause measurements.
+The visible page requests updates about every five seconds. Other local clients that poll the API also trigger measurements. Each link can have one echo in flight, with at least four seconds between samples. Changing links or pausing for more than 20 seconds clears the sample window. Ping, jitter and packet loss never trigger a route change.
 
-## Operations and privacy
+### Failover updates and privacy
 
-The worker uses Cloudflare and Google HTTPS endpoints to check connectivity. The dashboard sends ICMP to 1.1.1.1 while sampled. Manual speed tests send synthetic bytes to speed.cloudflare.com. These providers can see your public address. There is no cloud account, remote dashboard server or inbound firewall exception. Any local user can read the loopback dashboard and network names. Check screenshots and logs before sharing. The service can show optional local proxy or tunnel status, but the repository does not install those products.
+The worker checks connectivity over HTTPS with Cloudflare and Google. The dashboard sends ICMP probes to 1.1.1.1 while sampling. Manual speed tests send synthetic data to speed.cloudflare.com. These providers can see your public IP address.
 
-For updates, rebuild, retest and rerun the full installer. The dashboard updater saves the previous files and attempts restoration if verification fails. Worker and dashboard updates are separate. Check both if setup is interrupted. The service has automatic restart actions. A major Windows update may still require a driver check, re-pairing or a rebuild.
+Failover requires no cloud account, remote dashboard server or inbound firewall exception. Anyone using the PC can read the local dashboard and network names. Check screenshots and logs before sharing them. The service can show the status of optional local proxies or tunnels that you install separately.
+
+To update, rebuild, run the tests and rerun the full installer. The dashboard updater saves the previous files and tries to restore them if verification fails. If setup stops halfway through, check both the worker and the dashboard because they update separately. The service restarts automatically after a failure. After a major Windows update, you may still need to check drivers, pair the phone again or rebuild.
 
 ### Troubleshooting
 
@@ -156,9 +201,9 @@ For updates, rebuild, retest and rerun the full installer. The dashboard updater
 * **Monitoring one route** — Check for an extra VPN or Ethernet default route and compare your current adapter names with the build options. Inspect `status.json` and `health.jsonl` in the installation directory.
 * **Page unavailable** — Check `Get-Service OoredooDashboard` and `Get-NetTCPConnection -LocalPort 48177 -State Listen`. Use the loopback URL. Review Windows event logs if startup fails. Keep system protections enabled.
 
-### Stop or remove
+### Remove failover
 
-First return to working Wi-Fi and verify the Wi-Fi route no longer has the temporary metric 12001. If needed, disconnect phone tethering and wait for the worker to restore Wi-Fi. Run the following only for this installation from administrator Windows PowerShell.
+Return to working Wi-Fi and check that the temporary metric 12001 has cleared. If it's still there, disconnect phone tethering and give the worker time to restore Wi-Fi. Run these commands in administrator Windows PowerShell only for this installation.
 
 ~~~powershell
 Stop-ScheduledTask -TaskName 'Wi-Fi and Ooredoo Automatic Switch'
