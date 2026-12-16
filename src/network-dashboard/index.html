@@ -54,9 +54,9 @@
 </section></div>
 <section id="merge-details" hidden>
 <div class="bar"><h2>Merge traffic</h2><span id="merge-usage"></span></div>
-<p id="merge-total"></p><canvas id="merge-chart" aria-label="Proxy download and upload over 90 seconds"></canvas>
+<p id="merge-total"></p><canvas id="merge-chart" aria-label="Merge download and upload over 90 seconds"></canvas>
 <div id="merge-links"></div>
-<p>Proxy rates cover Merge Browser, Merge Download and other proxy clients. The five-minute chart above tracks the two primary adapters, including other apps.</p>
+<p>Merge rates cover managed traffic in the mode shown above. The five-minute chart above tracks the two primary adapters, including other apps.</p>
 </section>
 <section class="modes"><h2>Connection modes</h2>
 <div class="row"><span>Automatic switching <small>Windows routing</small></span><span id="switch-mode">Checking</span></div><div class="row"><span>Adaptive Browser <small>Per-connection fallback</small></span><span id="adaptive-mode">Checking</span></div><div class="row"><span>net-merge <small>Load balancing</small></span><span id="netmerge-mode">Checking</span></div><div class="row"><span>Speedify <small>Bonding tunnel</small></span><span id="speedify-mode">Checking</span></div>
@@ -80,7 +80,7 @@
 </fieldset>
 <label class="custom-cap">Custom amount in MB
 <input type="number" id="quota-mb" placeholder="e.g. 750" min="0" max="1000000" step="1" inputmode="numeric"></label>
-<small>1 GB = 1,000 MB. Pause stops proxy traffic on this adapter.</small>
+<small>1 GB = 1,000 MB. Pause stops managed traffic on this adapter.</small>
 <p>Lowering the limit can interrupt transfers. Other apps, speed tests and Windows failover can still use mobile data. Usage includes restart reservations.</p>
 <p class="warning" id="quota-error" role="alert"></p>
 <div class="test-row"><button type="button" id="quota-cancel">Cancel</button><button type="submit">Save limit</button></div>

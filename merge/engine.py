@@ -3,6 +3,7 @@ import asyncio as aio
 import contextlib
 import datetime
 import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -10,12 +11,15 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+from router import Router
 import struct
 import sys
 import time
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
+KEY_FILE = HERE.parent/"controller.key"
+ENGINE_KEY = KEY_FILE.read_bytes() if KEY_FILE.exists() else b""
 LOCAL = "127.0.0.1"
 PROXY, UI = 48179, 48178
 CHUNK = 32768
@@ -165,6 +169,7 @@ class Pool:
         self.view_until = 0
         self.total = [0, 0]
         self.ready = aio.Event()
+        self.router = Router(self)
 
     def update(self, rows):
         links = {}
@@ -196,6 +201,8 @@ class Pool:
         return chosen
 
     async def dial(self, addresses):
+        if self.router.child and self.router.fresh("app"):
+            return await self.router.dial(addresses)
         tried = set()
         while True:
             link = self.choose(tried)
@@ -269,12 +276,16 @@ class Pool:
             prev, last = now, self.total.copy()
 
     def status(self):
-        return dict(ready=self.ready.is_set(), history=self.history, total=self.total,
+        mode=self.router.mode
+        return dict(ready=self.ready.is_set(), history=self.history, total=self.total, engine=mode,
                     links=[dict(name=x.row['name'], kind=x.row['kind'], quality=x.row['quality'],
-                                active=x.active, down=x.down, up=x.up, speed=x.speed,
+                                health=self.router.health.get((mode,x.row["name"])),
+                                active=x.active+(getattr(x,"tun_active",0) if mode=="system" else 0),
+                                down=x.down, up=x.up, speed=x.speed,
                                 quota=x.budget.status() if x.mobile else None,
                                 physical=x.physical, state="Limit reached" if not self.eligible(x)
-                                else "Retrying" if x.until > time.monotonic() else "In use" if x.active else "Ready")
+                                else "Retrying" if x.until > time.monotonic() else "In use" if x.active or
+                                (mode=="system" and getattr(x,"tun_active",0)) else "Ready")
                            for x in self.links.values()])
 
     async def dashboard(self, reader, writer):
@@ -292,7 +303,23 @@ class Pool:
                                   "Connection: close\r\n\r\n").encode())
                     await writer.drain()
                     return
-            if method == "POST" and path == "/api/quota":
+            if method=="POST" and path=="/api/engine":
+                if origin or headers.get("x-merge-engine")!="1" or "transfer-encoding" in headers:
+                    raise ValueError()
+                length=int(headers.get("content-length",0))
+                if not 0<length<=262144:
+                    raise ValueError()
+                raw=await aio.wait_for(reader.readexactly(length),2)
+                data=json.loads(raw)
+                if not isinstance(data,dict):
+                    raise ValueError()
+                if data.get("Mode")!="app":
+                    if not ENGINE_KEY or not hmac.compare_digest(headers.get("x-signature",""),hmac.digest(ENGINE_KEY,raw,"sha256").hex()):
+                        raise ValueError()
+                body,mime=json.dumps(self.router.control(data)).encode(),"application/json"
+                if data.get("Mode")!="app":
+                    cors="X-Signature: "+hmac.digest(ENGINE_KEY,raw+body,"sha256").hex()+"\r\n"
+            elif method == "POST" and path == "/api/quota":
                 if (origin not in (*ORIGINS, f"http://{LOCAL}:{UI}") or
                         headers.get("content-type") != "application/json" or "transfer-encoding" in headers):
                     raise ValueError()
@@ -349,7 +376,7 @@ class Pool:
                           "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"
                           f"Cache-Control: no-store\r\nConnection: close\r\nContent-Length: {len(body)}\r\n\r\n").encode()+body)
             await writer.drain()
-        except (OSError, ValueError, aio.IncompleteReadError, aio.LimitOverrunError, sqlite3.Error, http.client.HTTPException):
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, aio.IncompleteReadError, aio.LimitOverrunError, sqlite3.Error, http.client.HTTPException):
             writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
         finally:
             writer.close()
@@ -415,6 +442,9 @@ async def run(phones, limit):
         async with aio.TaskGroup() as tasks:
             tasks.create_task(watch(pool, phones))
             tasks.create_task(pool.tick())
+            binary=HERE.parent/"build"/"MergeRouter.exe"
+            if binary.exists():
+                tasks.create_task(pool.router.supervise(binary))
             tasks.create_task(proxy.serve_forever())
             tasks.create_task(ui.serve_forever())
 

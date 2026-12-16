@@ -26,6 +26,36 @@ class Network(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.pool.ledger.db.close)
         self.pool.update(rows())
 
+    async def test_shared_allowance(self):
+        router=self.pool.router
+        paths=router.control(dict(Mode="waiting"))["Paths"]
+        a,b=list(self.pool.links.values())[-2:]
+        r=paths[-2]
+        request=dict(Mode="reserve",Need=1,Key=r["Key"],Epoch=r["Epoch"])
+        self.assertEqual(router.control(request)["Grant"],65536)
+        a.budget.charge(930000)
+        self.assertEqual(router.control(request)["Grant"],4464)
+        self.assertEqual(router.control(request)["Grant"],0)
+        self.assertEqual(b.budget.refresh(),1000000)
+        a.budget.set_limit(None)
+        self.assertEqual(router.control(request)["Grant"],0)
+        request["Epoch"]=router.control(dict(Mode="app"))["Paths"][-2]["Epoch"]
+        self.assertEqual(router.control(request)["Grant"],65536)
+
+    async def test_router_recovery(self):
+        router=self.pool.router
+        stat=dict(Name="path-2",IP="127.0.0.2",Active=1,BytesIn=20,BytesOut=3,State="up")
+        data=dict(Mode="system",Stats=[stat],Session="one")
+        router.control(data)
+        self.assertEqual(self.pool.status()["links"][0]["state"],"In use")
+        router.control(dict(Mode="waiting"))
+        router.control(data)
+        self.assertEqual(self.pool.total,[20,3])
+        router.control(dict(data,Session="two"))
+        self.assertEqual(self.pool.total,[40,6])
+        router.control(dict(data,Stats=[]))
+        self.assertEqual(self.pool.status()["links"][0]["active"],0)
+
     async def test_four_concurrent_tunnels(self):
         peers = set()
         ready = asyncio.Event()

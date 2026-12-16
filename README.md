@@ -14,7 +14,7 @@ Wi-Fi alone took 0.79 seconds with curl. The two timed Merge downloads took 1.15
 
 ## Set up Merge
 
-You'll need Windows 11 x64, Windows PowerShell 5.1 or PowerShell 7, the .NET Framework 4.x compiler, Microsoft Edge and Python 3.11+ with pythonw and Tk. Merge uses the Python standard library. You can skip the legacy worker.
+You'll need Windows 11 x64, PowerShell, Git, tar.exe, Go 1.27, the .NET Framework 4.x compiler, Microsoft Edge and Python 3.11+ with pythonw and Tk. The installer downloads and tests a [pinned revision of net-merge](https://github.com/net-merge/net-merge/tree/884264a29b798b0e34f693e02918f3b59864210d) and its Go dependencies. You can skip the legacy worker.
 
 1. Connect each Wi-Fi adapter to a network you have permission to use. For the best chance of a speed gain, pick networks with separate internet connections. Two radios on the same busy router still share its bandwidth.
 2. Turn on tethering and check that each phone is using the internet connection you intend to share. Windows needs to show a separate adapter with an IPv4 address and gateway for each link. A Bluetooth PAN that appears as one adapter counts as one link.
@@ -24,6 +24,19 @@ You'll need Windows 11 x64, Windows PowerShell 5.1 or PowerShell 7, the .NET Fra
 Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
 .\Install-Merge.ps1
 ~~~
+
+### Use net-merge across Windows
+
+**Validation status** — Live tests covered proxy traffic on Wi-Fi and USB and automatic recovery of the proxy worker. Wintun activation, physical handoff, rollback and reboot recovery still need a live Windows test.
+
+Start with **Proxy apps** to test the links in Merge Browser. For normal browsers, command-line tools and other apps, choose the optional **System-wide** installation below. It uses the same dashboard and phone limits. It can use a phone even when Wi-Fi works.
+
+1. Check Wi-Fi and each phone limit in [Merge Dashboard](http://127.0.0.1:48178/). Close other tunnels and standalone net-merge. Leave Windows Network Setup Service available. Wait for working Wi-Fi and finish active transfers. Switching modes can interrupt them.
+2. Run `./Build-NetMerge.ps1 -Driver` as your regular user. The upstream download script verifies Wintun 0.14.1 against its archive checksum and WireGuard signature. Review the source and build before running it as SYSTEM.
+3. From the repository root in administrator PowerShell under the **same account**, run `./Install-SystemMerge.ps1`. The installer checks Wi-Fi HTTPS, the driver and existing routes. It pauses the legacy task if enabled, leaves the dashboard service running and checks the two IPv4 capture routes and HTTPS. A failed activation triggers cleanup and an attempt to restore the previous worker.
+4. Refresh the dashboard and look for **net-merge · System-wide**. Check again after signing in following a restart. See [verification and recovery](docs/net-merge.md) for commands and limitations.
+
+To revert or before upgrading, run `./Install-SystemMerge.ps1 -Remove` as administrator. This stops capture, unregisters the router and restores the legacy task if the installer paused it. It leaves the binaries and Windows driver package on disk. For an upgrade, rerun the user installer with your preferred defaults, then repeat steps 2–4.
 
 ### Which desktop shortcut should I use?
 
@@ -35,7 +48,7 @@ Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
 
 ### Where to find the dashboard
 
-If you installed both tools, open [Merge Dashboard](http://127.0.0.1:48178/). With the updated Windows service, it takes you to [Network overview](http://127.0.0.1:48177/). The five-minute chart covers the two primary adapters. The Merge section shows proxy traffic across all connected adapters. Every phone has a daily limit control at the top. The primary phone card also shows its own control when the dashboard can identify the matching adapter.
+If you installed both tools, open [Merge Dashboard](http://127.0.0.1:48178/). With the updated Windows service, it takes you to [Network overview](http://127.0.0.1:48177/). The five-minute chart covers the two primary adapters. The Merge section shows managed traffic across all connected adapters. Every phone has a daily limit control at the top. The primary phone card also shows its own control when the dashboard can identify the matching adapter.
 
 The Windows service starts at boot and handles route history and speed tests. Merge starts at sign-in and handles downloads and quotas. Both use local ports. An older Windows service still shows the original page on 48177. Until you update that service, use 48178 for the combined view. With Merge alone you get the standalone view shown above.
 
@@ -57,7 +70,7 @@ Each worker fetches 512 KiB at a time. Faster connections pick up more pieces as
 
 Open **Daily limit** at the top of the dashboard or on the matching phone card. Choose 256 MB, 512 MB, 1 GB, 2 GB, 5 GB or 10 GB. You can also type a custom amount in whole MB, even when Unlimited is selected. One GB equals 1,000 MB.
 
-Choose **Unlimited** to remove the cap or **Pause** (zero MB) to stop proxy traffic on that phone. Select **Save limit** to apply the change. Reaching the limit can interrupt a transfer. The counter resets at local midnight.
+Choose **Unlimited** to remove the cap or **Pause** (zero MB) to stop managed traffic on that phone. Select **Save limit** to apply the change. Reaching the limit can interrupt a transfer. The counter resets at local midnight.
 
 Merge saves the setting in a local SQLite database using the Windows adapter ID. Check the card after changing USB ports, reinstalling a driver or switching phones. Windows can give the same phone a new ID, and two phones that reuse an adapter share its limit.
 
@@ -73,9 +86,9 @@ The first example sets a 500 MB daily default and treats both named adapters as 
 .\Install-Merge.ps1 -MobileMB -1
 ~~~
 
-**Your carrier may count more data than the dashboard shows.** The proxy counts uploads and downloads, including TLS records. Buffered packets, retries, pings, DNS requests and traffic from other apps, proxies or the legacy failover worker can use additional data.
+**Your carrier may count more data than the dashboard shows.** Both modes share a counter for managed uploads and downloads. Buffered packets, retries, probes, direct DNS requests and traffic outside Merge can use additional data. Windows uses its normal routes before sign-in and when the controller is unavailable. Those routes can use mobile data outside your limits.
 
-For crash recovery, Merge reserves up to 256 KiB per phone in advance. After a restart, your counter can include unused bytes from that reservation.
+For crash recovery, Merge reserves up to 256 KiB per phone in advance. After a restart, your counter can include unused bytes from that reservation. The system router also prepays chunks of at least 64 KiB when available. A limit change normally takes effect within one policy poll (about a second).
 
 ### How Merge chooses a connection
 
@@ -85,15 +98,15 @@ An open TLS stream stays on its original link. A site that sends everything over
 
 ### Read the Merge dashboard
 
-The chart shows the last 90 seconds of proxy traffic in one-second samples. Each card also shows traffic across the whole adapter, including other apps. If your usual browser is busy while Merge Browser is closed, the adapter can show activity even when the proxy reads zero.
+The chart shows the last 90 seconds of managed traffic in one-second samples. Each card also shows traffic across the whole adapter, including other apps. In proxy mode the adapter can show activity even when the proxy reads zero.
 
 While the dashboard requests updates and briefly afterwards, Merge sends ICMP probes to 1.1.1.1. Ping shows the latest round trip. Jitter averages the change between consecutive successful replies. Loss shows the percentage of missed replies over the last 20 probes or fewer. A network that filters ICMP can show missed replies even when websites load.
 
 ### Use the proxy in other apps
 
-Set the app's HTTPS proxy to http://127.0.0.1:48179. The HTTP CONNECT proxy accepts public IPv4 destinations on port 443. An IPv6-only site won't load through this proxy. Traffic sent outside the proxy follows normal Windows routing, including plain HTTP, UDP and DNS lookups.
+Set the app's HTTPS proxy to http://127.0.0.1:48179. The HTTP CONNECT proxy accepts public IPv4 destinations on port 443. An IPv6-only site won't load through this proxy. In proxy-only mode, traffic sent outside the proxy follows normal Windows routing, including plain HTTP, UDP and DNS lookups.
 
-The installer leaves Windows routes, the firewall and your default browser settings alone. The dashboard and proxy listen only on the laptop. Local programs can use both, so run Merge on a computer where you trust the other users. The dashboard checks the host, origin and JSON content type before accepting quota changes.
+Only the optional system installer changes Windows routing. Neither installer adds firewall or antivirus exclusions. The dashboard and proxy listen only on the laptop. Local programs can use both, so run Merge on a computer where you trust the other users. The dashboard checks the host, origin and JSON content type before accepting quota changes.
 
 ### Startup and removal
 

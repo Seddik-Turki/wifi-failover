@@ -6,7 +6,7 @@ $installDir = Join-Path $env:ProgramFiles 'Ooredoo Automatic Switch'
 $wifiId = [guid]'__WIFI_GUID__'
 $phoneId = [guid]'__USB_GUID__'
 $markerMetric = 12001
-$workerVersion = 6
+$workerVersion = 7
 $panId = [guid]'__PAN_GUID__'
 $panOnly = $false
 $nextPanCheck = [datetime]::MinValue
@@ -93,6 +93,27 @@ function Update-SwitchEvidence($State, [string]$Decision, [string]$ProbeMode, [b
     return 15
 }
 
+function Update-UsbHandoff($State, [datetime]$Now, [bool]$Active, [bool]$PhoneUp, [bool]$WifiUp, [string]$Decision) {
+    if (!$Active) {
+        $State.Misses = 0
+        if ($WifiUp) { $State.Good++ } else { $State.Good = 0 }
+        if ($State.Good -ge 3) { $State.Delay = 0; $State.Retry = [datetime]::MinValue }
+        if ($Now -lt $State.Retry) { return 'cooldown' }
+        return $Decision
+    }
+    $State.Good = 0
+    if ($PhoneUp) {
+        $State.Misses = 0
+        return $Decision
+    }
+    $State.Misses++
+    if ($State.Misses -lt 2) { return 'confirm' }
+    # A phone that worked on standby can fail under the full workload.
+    $State.Delay = [math]::Min(240, [math]::Max(60, 2 * $State.Delay))
+    $State.Retry = $Now.AddSeconds($State.Delay)
+    return 'rollback'
+}
+
 function Get-WifiCounter {
     try {
         foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
@@ -112,6 +133,20 @@ function Test-DownloadProgress($Before, $After) {
 }
 
 if ($Test) {
+    $guard = @{Misses=0;Good=0;Delay=0;Retry=[datetime]::MinValue}
+    $t = [datetime]::UtcNow
+    if ((Update-UsbHandoff $guard $t $true $false $true 'wifi') -ne 'confirm') {throw 'Premature reversal'}
+    if ((Update-UsbHandoff $guard $t $true $true $false 'phone') -ne 'phone') {throw 'Recovery ignored'}
+    foreach ($delay in 60,120,240,240) {
+        if ((Update-UsbHandoff $guard $t $true $false $true 'wifi') -ne 'confirm') {throw 'Missing confirmation'}
+        if ((Update-UsbHandoff $guard $t $true $false $true 'wifi') -ne 'rollback') {throw 'Failed to leave dead phone'}
+        if ((Update-UsbHandoff $guard $t.AddSeconds($delay-1) $false $true $false 'phone') -ne 'cooldown') {throw 'Early retry'}
+        $t=$t.AddSeconds($delay)
+        if ((Update-UsbHandoff $guard $t $false $true $false 'phone') -ne 'phone') {throw 'Retry blocked'}
+    }
+    foreach ($i in 1..3) { $null=Update-UsbHandoff $guard $t $false $false $true 'wifi' }
+    if ($guard.Delay -ne 0) {throw 'Stable Wi-Fi did not clear backoff'}
+    'Passed USB reversal, confirmation and retry checks.'
     $baseline = @{Bytes=100000;Tick=1}
     foreach ($delta in @(0,3000,-10000,20000,2000000)) {
         $next = @{Bytes=(100000+$delta);Tick=(1+4*[Diagnostics.Stopwatch]::Frequency)}
@@ -177,6 +212,7 @@ if ($Test) {
 }
 
 if ($Install) {
+    if(Get-ScheduledTask -TaskName 'WiFi Merge System Router' -ErrorAction SilentlyContinue){throw 'Remove System Merge before installing legacy failover.'}
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -387,6 +423,7 @@ while ($true) {
             $evidence.Count = 0
             $nextPanCheck = [datetime]::MinValue
             $lastTransport = $transport
+            $usbGuard = @{Misses=0;Good=0;Delay=0;Retry=[datetime]::MinValue}
         }
         if (!$wifi) { $wifiName = ''; $nextName = [datetime]::MinValue }
         elseif ([datetime]::UtcNow -ge $nextName) {
@@ -449,6 +486,12 @@ while ($true) {
                 ConvertTo-Json -Compress
             return
         }
+        $guardAction = ''
+        if (!$pan -and $maySwitch) {
+            $guardAction = Update-UsbHandoff $usbGuard ([datetime]::UtcNow) $usingPhone $panUp $wifiUp $decision
+            if ($guardAction -eq 'confirm') { $decision = 'phone' }
+            if ($guardAction -in 'cooldown','rollback') { $decision = 'wifi' }
+        }
         Update-MobileProbeCooldown $mobileState $decision $phoneMode $usingPhone $now
         $interval = Update-SwitchEvidence $evidence $decision $phoneMode ([bool]$usingPhone)
         if ($downloadHold) { $evidence.Kind = 'download'; $evidence.Count = 0 }
@@ -457,7 +500,9 @@ while ($true) {
             $required = 2
             $interval = if ($downloadHold) { 6 } elseif ($maySwitch -and !$usingPhone -and !$wifiUp) { 2 } elseif ($usingPhone -or $panOnly) { 6 } elseif ($maySwitch) { 10 } else { 15 }
         }
-        if ($usingPhone -and ($evidence.Count -ge 3 -or !$maySwitch -or (!$phoneSample.OK -and !$phoneSample.SecondaryOK)) -and $decision -eq 'wifi') {
+        if ($guardAction -eq 'confirm') { $interval = 2 }
+        if ($guardAction -eq 'cooldown') { $evidence.Kind='cooldown'; $evidence.Count=0 }
+        if ($usingPhone -and ($evidence.Count -ge 3 -or !$maySwitch -or $guardAction -eq 'rollback' -or ($pan -and !$panUp)) -and $decision -eq 'wifi') {
             $original = Get-Content -LiteralPath $savedRoute -Raw | ConvertFrom-Json
             $wifi.Route | Set-NetRoute -RouteMetric ([uint16]$original.Metric)
             Remove-Item -LiteralPath $savedRoute
@@ -472,6 +517,7 @@ while ($true) {
             Version = $workerVersion
             UTC = [datetime]::UtcNow.ToString('o')
             Managed = [bool]$maySwitch
+            UsbGuard = $guardAction
             Transport = $transport
             DownloadHold = $downloadHold
             WiFiName = $wifiName

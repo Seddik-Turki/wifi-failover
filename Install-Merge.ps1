@@ -33,6 +33,7 @@ function Stop-MergeInstance {
     if($workers.Count){Start-Sleep -Seconds 5}
 }
 if($Remove){
+    if(Test-Path "$env:ProgramFiles\WiFi Merge Router\system.key"){throw 'Remove System Merge first'}
     Stop-MergeInstance
     foreach($item in $shortcuts){
         if(Test-Path -LiteralPath $item){Remove-Item -LiteralPath $item}
@@ -45,15 +46,18 @@ if($LASTEXITCODE -or !(Test-Path -LiteralPath $python)){throw 'Install Python 3.
 $edge=Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
 if(!(Test-Path -LiteralPath $edge)){throw 'Microsoft Edge not found'}
 & (Join-Path $PSScriptRoot 'Build-Merge.ps1')
+& (Join-Path $PSScriptRoot 'Build-NetMerge.ps1')
 $argsLine='"'+$engine+'" --mobile-mb '+$MobileMB
 foreach($aliasName in $Phone){
     if($aliasName -match '["\r\n\\]' -or !$aliasName){throw 'Invalid phone alias'}
     $argsLine+=' --phone="'+$aliasName+'"'
 }
-$files=@('engine.py','download.py','save.py','view.js','style.css','index.html','overview.html','overview.css','app.js','favicon.svg')
+$files=@('engine.py','router.py','download.py','save.py','view.js','style.css','index.html','overview.html','overview.css','app.js','favicon.svg')
 $overview=@{'overview.html'='index.html';'overview.css'='style.css';'app.js'='app.js';'favicon.svg'='favicon.svg'}
 $original=@{}
 $targets=$shortcuts + @("$root\build\Links.exe") + @($files | ForEach-Object {Join-Path "$root\merge" $_})
+$native=@('MergeRouter.exe','net-merge-LICENSE.txt','THIRD-PARTY-NOTICES.md')
+$targets+=@($native | ForEach-Object {Join-Path "$root\build" $_})
 foreach($item in $targets){
     if(Test-Path -LiteralPath $item){$original[$item]=[IO.File]::ReadAllBytes($item)}
 }
@@ -68,7 +72,13 @@ foreach($port in 48178,48179){
     if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw "Port $port already in use"}
 }
 New-Item -ItemType Directory -Force -Path "$root\build","$root\merge" | Out-Null
+if(!(Test-Path "$root\controller.key")){
+    $key=& python -c "import secrets;print(secrets.token_hex(32))"
+    if($LASTEXITCODE -or $key -notmatch '^[a-f0-9]{64}$'){throw 'Cannot create controller key'}
+    [IO.File]::WriteAllText("$root\controller.key",$key)
+}
 Copy-Item -LiteralPath "$PSScriptRoot\build\Links.exe" -Destination "$root\build" -Force
+foreach($item in $native){Copy-Item -LiteralPath "$PSScriptRoot\build\$item" -Destination "$root\build" -Force}
 foreach($file in $files){
     $source=if($overview.ContainsKey($file)){Join-Path "$PSScriptRoot\src\network-dashboard" $overview[$file]}else{"$PSScriptRoot\merge\$file"}
     Copy-Item -LiteralPath $source -Destination "$root\merge\$file" -Force
@@ -79,10 +89,11 @@ for($i=0;$i -lt 12;$i++){
     if($process.HasExited){throw 'Merge exited. Run python merge/engine.py in the console to inspect the error.'}
     try{
         $state=Invoke-RestMethod 'http://127.0.0.1:48178/api/status' -TimeoutSec 2
-        if($state.ready){break}
+        if($state.ready -and $state.engine -in 'app','system'){break}
     }catch{}
 }
 if(!$state.ready){throw 'Adapter scanner did not respond'}
+if($state.engine -notin 'app','system'){throw 'net-merge did not start'}
 $login=$shell.CreateShortcut($startup)
 $login.TargetPath=$python
 $login.Arguments=$argsLine

@@ -5,3 +5,5 @@
 phone.json
 status.json
 __pycache__/
+*.key
+*.sqlite*

@@ -35,6 +35,11 @@ with sync_playwright() as p:
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors,errors
         print("Unified page and live quota controls passed",page.url)
+        sample=status()
+        page.evaluate("data => renderMerge(data)",dict(sample,engine="system"))
+        assert page.locator("#route").inner_text()=="net-merge"
+        assert page.locator("#netmerge-mode").inner_text()=="System-wide"
+        page.evaluate("data => renderMerge(data)",sample)
         page.set_viewport_size(dict(width=1280,height=960))
         page.route(base,lambda route:route.fulfill(path=Path(__file__).resolve().parents[1]/"merge"/"index.html",content_type="text/html"))
         page.goto(base)

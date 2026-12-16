@@ -5,6 +5,7 @@ const localTime = new Intl.DateTimeFormat([], {timeZone: "Africa/Tunis", hour: "
 const eventTime = new Intl.DateTimeFormat([], {timeZone: "Africa/Tunis", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
 let direction = "down";
 let current;
+let mergeMode;
 let testing = false;
 const tests = {};
 const testButtons = [...document.querySelectorAll("[data-test]")];
@@ -188,13 +189,14 @@ function render(data) {
   }
   byId("live").classList.toggle("ready", Boolean(ready));
   byId("live-label").textContent = ready ? "Live" : "Waiting for adapter data";
-  byId("route").textContent = ready ? labels[data.route] || "Unavailable" : "Checking…";
+  const system = mergeMode === "system";
+  byId("route").textContent = system ? "net-merge" : ready ? labels[data.route] || "Unavailable" : "Checking…";
   const busy = [];
   for (const link of ["wifi", "cell"]) {
     const info = data.links?.[link];
     const probe = data.probes?.[link];
     showQuality(link, ready && info?.connected ? info.quality : null);
-    const primary = ready && data.route === link;
+    const primary = !system && ready && data.route === link;
     setStatus(`${link}-status`, !ready ? "Checking" : primary ? "Default route" : info?.connected ? "Link up" : "Disconnected", primary);
     if (link === "cell" && ready && !phone?.confirmed && phone?.device) {
       byId("cell-status").textContent += " · Saved name";
@@ -229,11 +231,12 @@ function render(data) {
   if (managing && data.route === "wifi" && data.monitorEvidence === "outage")
     mode = "Checking Wi-Fi outage";
   if (managing && data.route === "wifi" && data.downloadHold) mode = "Wi-Fi active · Download in progress";
-  setStatus("switch-mode", mode, managing || (monitorActive && data.phoneOnly));
+  setStatus("switch-mode", system ? "Managed by net-merge" : mode, system || managing || (monitorActive && data.phoneOnly));
   const adaptive = ready && data.proxies?.adaptive;
   setStatus("adaptive-mode", adaptive ? (data.proxyRemaining == null ? "Listening" : `${volume(data.proxyRemaining)} backup left`) : "Off", adaptive);
-  setStatus("netmerge-mode", ready && data.proxies?.netMerge ? "Listening" : "Off", ready && data.proxies?.netMerge);
-  byId("netmerge-mode").parentElement.hidden = !data.proxies?.netMerge;
+  const nativeMode = system ? "System-wide" : mergeMode === "app" ? "Proxy apps" : "";
+  setStatus("netmerge-mode", nativeMode || (ready && data.proxies?.netMerge ? "Listening" : "Off"), Boolean(nativeMode || ready && data.proxies?.netMerge));
+  byId("netmerge-mode").parentElement.hidden = !nativeMode && !data.proxies?.netMerge;
   const tunnel = ready && data.tunnel;
   const tunnelStatus = tunnel?.down != null ? `↓ ${tunnel.down.toFixed(2)} · ↑ ${tunnel.up.toFixed(2)} Mbps` : "Tunnel up";
   setStatus("speedify-mode", tunnel ? tunnelStatus : "Off", Boolean(tunnel));
@@ -377,6 +380,10 @@ function mergeChart(history) {
   });
 }
 function renderMerge(data) {
+  if (mergeMode !== data?.engine) {
+    mergeMode = data?.engine;
+    if (current) render(current);
+  }
   const focus = document.activeElement?.dataset?.control;
   if (data) byId("merge-panel").hidden = false;
   byId("merge-details").hidden = !data?.ready;
@@ -394,7 +401,8 @@ function renderMerge(data) {
   byId("merge-usage").textContent = "Connected phones today · "+volume(usage);
   const pair = rates => "↓ "+rates[0].toFixed(2)+"   ↑ "+rates[1].toFixed(2)+" Mbps";
   const rates = pair(data.history.at(-1) || [0,0]);
-  byId("merge-summary").textContent = data.links.filter(x=>x.active).length+" of "+data.links.length+" in use · "+rates;
+  const engineName = {system:"net-merge · System-wide",app:"net-merge · Proxy apps",fallback:"Local proxy · Recovering"};
+  byId("merge-summary").textContent = (engineName[data.engine]||"Merge")+" · "+data.links.filter(x=>x.active).length+" of "+data.links.length+" in use · "+rates;
   byId("merge-total").textContent = "Last 90 s · Download (mint) / upload (blue) · "+rates+
     " · Session ↓ "+volume(data.total[0])+" ↑ "+volume(data.total[1]);
   mergeChart(data.history);
@@ -417,8 +425,8 @@ function renderMerge(data) {
       item.textContent = text;
       article.append(item);
     };
-    line("strong",x.name+" · "+x.kind+" · "+x.state);
-    line("p","Proxy "+pair(x.speed)+" · "+x.active+" tunnels");
+    line("strong",x.name+" · "+x.kind+" · "+(x.state==="Limit reached"?x.state:x.health||x.state));
+    line("p","Merge "+pair(x.speed)+" · "+x.active+" flows");
     line("p","Since connection ↓ "+volume(x.down)+" ↑ "+volume(x.up));
     if (x.physical.every(v=>v!=null)) line("p","Adapter "+pair(x.physical));
     const q = x.quality || {};

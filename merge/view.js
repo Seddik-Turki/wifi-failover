@@ -76,7 +76,8 @@ function render(data){
   latest=data;
   const links=data.links, active=links.filter(l=>l.active).length;
   $('#status').textContent=data.ready ? '● Live · '+new Date().toLocaleTimeString() : 'Waiting for adapter scanner…';
-  $('#count').textContent=active+' in use / '+links.length+' connected';
+  const mode={system:'net-merge · System-wide',app:'net-merge · Proxy apps',fallback:'Local proxy · Recovering'};
+  $('#count').textContent=(mode[data.engine]||'Merge')+' · '+active+' in use / '+links.length+' connected';
   const [down,up]=data.history.at(-1)||[null,null];
   $('#down').textContent=fmt(down);$('#up').textContent=fmt(up);
   $('#total').textContent='Session ↓ '+mb(data.total[0])+' MB   ↑ '+mb(data.total[1])+' MB';
@@ -101,7 +102,7 @@ function render(data){
     card.querySelectorAll('b').forEach((b,i)=>b.textContent=fmt(l.speed[i]));
     card.querySelectorAll('.stats strong').forEach((b,i)=>b.textContent=unit([q.ping,q.jitter,q.loss][i],i===2?'%':'ms'));
     put('.details','Adapter ↓ '+fmt(l.physical[0])+'   ↑ '+fmt(l.physical[1])+' Mbps');
-    put('.usage','Proxy since connection ↓ '+mb(l.down)+'   ↑ '+mb(l.up)+' MB');
+    put('.usage','Merge since connection ↓ '+mb(l.down)+'   ↑ '+mb(l.up)+' MB');
     if(l.quota){
       const {used,limit,remaining}=l.quota;
       card.querySelector('.quota').hidden=false;
