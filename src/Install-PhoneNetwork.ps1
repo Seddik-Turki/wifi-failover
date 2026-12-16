@@ -5,7 +5,7 @@ $source=Join-Path $PSScriptRoot 'network-dashboard'
 $log=Join-Path $dir 'installation.log'
 $name='OoredooDashboard'
 $exe=Join-Path $dashboard 'Dashboard.exe'
-$files=@('Dashboard.exe','index.html','app.js','style.css')
+$files=@('Dashboard.exe','index.html','app.js','style.css','favicon.svg')
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) {throw "Missing $file"}
 }

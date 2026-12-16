@@ -5,9 +5,11 @@ $backup=Join-Path $base 'Dashboard.previous'
 $source=Join-Path $PSScriptRoot 'network-dashboard'
 $service=Get-CimInstance Win32_Service -Filter "Name='OoredooDashboard'"
 if ($service.PathName -ne ('"'+(Join-Path $dest Dashboard.exe)+'"')) {throw 'Unexpected service path'}
-$files=@('Dashboard.exe','app.js','style.css','index.html')
+$files=@('Dashboard.exe','app.js','style.css','index.html','favicon.svg')
+$hadIcon=Test-Path -LiteralPath (Join-Path $dest 'favicon.svg')
 New-Item -ItemType Directory -Force -Path $backup | Out-Null
 foreach($name in $files) {
+  if($name -eq 'favicon.svg' -and !$hadIcon){continue}
   Copy-Item -LiteralPath (Join-Path $dest $name) -Destination $backup -Force
 }
 $log=Join-Path $base 'dashboard-update.log'
@@ -30,7 +32,13 @@ try {
 } catch {
   $_.Exception.Message | Add-Content $log
   Stop-Service OoredooDashboard -ErrorAction SilentlyContinue
-  foreach ($name in $files){ Copy-Item -LiteralPath (Join-Path $backup $name) -Destination $dest -Force }
+  foreach ($name in $files){
+    if($name -eq 'favicon.svg' -and !$hadIcon){
+      Remove-Item -LiteralPath (Join-Path $dest $name) -ErrorAction SilentlyContinue
+      continue
+    }
+    Copy-Item -LiteralPath (Join-Path $backup $name) -Destination $dest -Force
+  }
   Start-Service OoredooDashboard
   throw
 }

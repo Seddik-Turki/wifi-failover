@@ -332,6 +332,11 @@ class Pool:
                 else:
                     body = (HERE/"index.html").read_bytes()
                 mime = "text/html"
+            elif path == "/favicon.svg":
+                icon = HERE/"favicon.svg"
+                if not icon.is_file():
+                    icon = HERE.parent/"src"/"network-dashboard"/"favicon.svg"
+                body, mime = icon.read_bytes(), "image/svg+xml"
             elif path in ("/app.js", "/overview.css", "/view.js", "/style.css"):
                 name, mime = {"/app.js": ("app.js","text/javascript"), "/overview.css": ("overview.css","text/css"),
                               "/view.js": ("view.js","text/javascript"),

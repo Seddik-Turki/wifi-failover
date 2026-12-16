@@ -20,7 +20,7 @@ $build=Join-Path $PSScriptRoot 'build'
 $src=Join-Path $PSScriptRoot 'src'
 $dashboard=Join-Path $build 'network-dashboard'
 New-Item -ItemType Directory -Force -Path $dashboard | Out-Null
-foreach($file in 'Install-PhoneNetwork.ps1','Update-Dashboard.ps1','Open Network Dashboard.cmd','network-dashboard\index.html','network-dashboard\style.css','network-dashboard\app.js'){
+foreach($file in 'Install-PhoneNetwork.ps1','Update-Dashboard.ps1','Open Network Dashboard.cmd','network-dashboard\index.html','network-dashboard\style.css','network-dashboard\app.js','network-dashboard\favicon.svg'){
     Copy-Item -LiteralPath (Join-Path $src $file) -Destination (Join-Path $build $file) -Force
 }
 foreach($file in 'Ooredoo Automatic Switch.ps1','network-dashboard\Dashboard.cs'){

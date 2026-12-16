@@ -50,8 +50,8 @@ foreach($aliasName in $Phone){
     if($aliasName -match '["\r\n\\]' -or !$aliasName){throw 'Invalid phone alias'}
     $argsLine+=' --phone="'+$aliasName+'"'
 }
-$files=@('engine.py','download.py','save.py','view.js','style.css','index.html','overview.html','overview.css','app.js')
-$overview=@{'overview.html'='index.html';'overview.css'='style.css';'app.js'='app.js'}
+$files=@('engine.py','download.py','save.py','view.js','style.css','index.html','overview.html','overview.css','app.js','favicon.svg')
+$overview=@{'overview.html'='index.html';'overview.css'='style.css';'app.js'='app.js';'favicon.svg'='favicon.svg'}
 $original=@{}
 $targets=$shortcuts + @("$root\build\Links.exe") + @($files | ForEach-Object {Join-Path "$root\merge" $_})
 foreach($item in $targets){

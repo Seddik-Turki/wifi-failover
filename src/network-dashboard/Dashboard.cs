@@ -337,9 +337,9 @@ sealed class Dashboard : ServiceBase {
                     }
                     else if(parts[0]!="GET"){code="403 Forbidden";body=new byte[0];type="text/plain";}
                     else if(path=="/api/status"){body=Encoding.UTF8.GetBytes(Status());type="application/json";}
-                    else if(path=="/"||path=="/style.css"||path=="/app.js"){
+                    else if(path=="/"||path=="/style.css"||path=="/app.js"||path=="/favicon.svg"){
                         body=File.ReadAllBytes(Path.Combine(root,path=="/"?"index.html":path.Substring(1)));
-                        type=path=="/"?"text/html":path=="/app.js"?"text/javascript":"text/css";
+                        type=path=="/"?"text/html":path=="/app.js"?"text/javascript":path=="/favicon.svg"?"image/svg+xml":"text/css";
                     }else{type="text/plain";code="404 Not Found";body=new byte[0];}
                     byte[] head=Encoding.ASCII.GetBytes("HTTP/1.1 "+code+"\r\nContent-Type: "+type+"; charset=utf-8\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://127.0.0.1:48178; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n\r\n");
                     stream.Write(head,0,head.Length);stream.Write(body,0,body.Length);
