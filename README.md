@@ -27,7 +27,7 @@ Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
 
 ### Use net-merge across Windows
 
-**Validation status** — Live tests covered proxy traffic on Wi-Fi and USB and automatic recovery of the proxy worker. Wintun activation, physical handoff, rollback and reboot recovery still need a live Windows test.
+**Validation status** — [Live Windows tests](docs/net-merge.md#live-windows-handoff) confirmed system-wide capture and automatic handoff to USB when Wi-Fi disconnected. Wi-Fi carried traffic again after reconnecting. Two requests failed during the first recovery. All 18 passed on the repeat run. A physical USB unplug, installer rollback and reboot recovery still need testing.
 
 Start with **Proxy apps** to test the links in Merge Browser. For normal browsers, command-line tools and other apps, choose the optional **System-wide** installation below. It uses the same dashboard and phone limits. It can use a phone even when Wi-Fi works.
 

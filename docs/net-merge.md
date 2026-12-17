@@ -47,4 +47,18 @@ python tests/quota_browser.py
 
 The native test binds an unavailable source address first and falls back to a loopback listener, then checks blocked TCP and UDP reads and writes. Python tests cover shared grants, exhaustion, stale policy and counter recovery. Browser tests include simulated system mode. These tests do not install a driver or reboot the machine.
 
-On December 16, 2026, six concurrent Google HTTP 204 checks through the installed proxy completed in 0.16–0.22 seconds. Both physical links carried managed payload. The native proxy worker restarted after a forced stop. This small check measured request completion time. System-wide capture, physical link removal and a full reboot require separate validation.
+On December 16, 2026, six concurrent Google HTTP 204 checks through the installed proxy completed in 0.16–0.22 seconds. Both physical links carried managed payload. The native proxy worker restarted after a forced stop. This small check measured request completion time.
+
+## Live Windows handoff
+
+On December 17, 2026, the dashboard reported system-wide mode and both IPv4 capture routes pointed to net-merge. We compared each new HTTPS request's public exit address against separate Cloudflare trace requests pinned to Wi-Fi and USB. The test requests used no explicit proxy.
+
+| Test | Observed result |
+| --- | --- |
+| Pause phone traffic in the dashboard | All four requests used Wi-Fi and took 0.17 seconds each. |
+| Restore the 1 GB phone limit | The first eight requests used one exit. A later batch used both links. |
+| Disconnect Wi-Fi | Both immediate requests used USB. Two of eight requests failed during the first recovery check. |
+| Repeat with continuous requests | All 18 succeeded. The first four used USB. Wi-Fi carried traffic again before the backup reconnect command ran. The slowest request took 3.42 seconds. |
+| Final check | All eight requests succeeded across both links. The 1 GB limit was still in place. |
+
+Windows logged 0.91 seconds between Wi-Fi disconnection and reconnection on the repeat run. That interval measures the wireless connection only. HTTPS recovery can take longer. The test covered new requests during a short outage. It did not establish whether open streams survive, how a prolonged outage behaves, or what happens when the USB cable is unplugged. Installer rollback and full reboot recovery remain untested.
