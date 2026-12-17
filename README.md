@@ -27,7 +27,7 @@ Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
 
 ### Use net-merge across Windows
 
-**Validation status** — [Live Windows tests](docs/net-merge.md#live-windows-handoff) confirmed system-wide capture and automatic handoff to USB when Wi-Fi disconnected. Wi-Fi carried traffic again after reconnecting. Two requests failed during the first recovery. All 18 passed on the repeat run. A physical USB unplug, installer rollback and reboot recovery still need testing.
+**Validation status** — [Live Windows tests](docs/net-merge.md#live-windows-handoff) confirmed system-wide capture and automatic handoff to USB when Wi-Fi disconnected. Wi-Fi carried traffic again after reconnecting. Two requests failed during the first recovery. All 18 passed on the repeat run. We also [verified the startup settings and tested daily quotas across three app launches](#startup-and-daily-quota-tests). A physical USB unplug, installer rollback and a full Windows reboot still need testing.
 
 Start with **Proxy apps** to test the links in Merge Browser. For normal browsers, command-line tools and other apps, choose the optional **System-wide** installation below. It uses the same dashboard and phone limits. It can use a phone even when Wi-Fi works.
 
@@ -107,6 +107,27 @@ While the dashboard requests updates and briefly afterwards, Merge sends ICMP pr
 Set the app's HTTPS proxy to http://127.0.0.1:48179. The HTTP CONNECT proxy accepts public IPv4 destinations on port 443. An IPv6-only site won't load through this proxy. In proxy-only mode, traffic sent outside the proxy follows normal Windows routing, including plain HTTP, UDP and DNS lookups.
 
 Only the optional system installer changes Windows routing. Neither installer adds firewall or antivirus exclusions. The dashboard and proxy listen only on the laptop. Local programs can use both, so run Merge on a computer where you trust the other users. The dashboard checks the host, origin and JSON content type before accepting quota changes.
+
+### Startup and daily quota tests
+
+On December 17, 2026, we checked the installed Windows configuration and launched an isolated copy of Merge three times. **Windows stayed running throughout the test.**
+
+| Component | What we verified |
+| --- | --- |
+| Dashboard service | Running with startup set to Automatic. |
+| Merge controller | Windows listed its shortcut in Startup. The controller is configured to start at sign-in and supply the router with phone limits. Until then, Windows can use its normal routes outside those limits. |
+| System router | Running as SYSTEM with the highest privileges. Both boot and sign-in triggers were enabled. The task can start on battery power and after a missed start. |
+| Failure recovery | Task Scheduler was configured to retry once a minute, up to 100 times. |
+
+We copied the quota database and used separate local ports so the live phone limit stayed at 1 GB. The dashboard and native proxy worker started on all three launches.
+
+| Launch | Daily limit loaded | What happened |
+| --- | --- | --- |
+| 1 | 1 GB | Merge restored the day's saved usage. We changed the test limit to 512 MB. |
+| 2 | 512 MB | The usage counter carried over. With Wi-Fi hidden from the test controller, an HTTPS request succeeded over USB. We restored Wi-Fi and saved a 1 GB limit. |
+| 3 | 1 GB | The counter included the new USB traffic. We paused the test phone and an HTTPS request succeeded over Wi-Fi. |
+
+The counter did not reset between launches. On the first launch it read 128 KiB above the live counter because the database included unused bytes [reserved for crash recovery](#set-a-daily-limit-for-each-phone).
 
 ### Startup and removal
 
