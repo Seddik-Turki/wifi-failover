@@ -54,6 +54,14 @@ The Windows service starts at boot and handles route history and speed tests. Me
 
 To update an existing service, first rebuild it with the same adapter aliases you used for failover and run the tests below. Then run `.\build\Update-Dashboard.ps1` from the repository root in an administrator PowerShell window. The updater backs up the previous service and page files, then checks the API and the combined page. Keep both components up to date by rerunning the Merge installer with your preferred phone settings too. The quota database stays in your local application data folder.
 
+### How the dashboard identifies a network
+
+**Wi-Fi.** The overview reads the current Windows profile for the configured Wi-Fi adapter on each status refresh. This works even when the legacy switching task is paused. Changing networks clears the five-minute chart and the Wi-Fi quality samples. The card only shows saved probes for the current profile. If Windows cannot supply a name, the card says **Wi-Fi**.
+
+**Phone.** While the dashboard polls Merge, the controller asks [IPinfo](https://ipinfo.io/org) which provider owns each eligible tether's public IP address. IPinfo sees the address. A VPN, roaming or Wi-Fi sharing can make the provider differ from the SIM operator.
+
+Merge checks again after two minutes on success or 45 seconds on failure. During an outage, the label can show a previous result for up to 24 hours. The provider name and check time stay in the local database across restarts until replaced. These small requests use data outside the managed counter. Changing SIMs on the same Windows adapter leaves the daily limit and usage in place.
+
 ### Download a file
 
 Choose a new filename on a drive that supports hard links, such as NTFS. The server must support byte ranges and provide a strong ETag so the downloader can tell if the file changes. Merge Download checks each range, the final size and any checksum you supplied before saving the result. It stops if the server redirects the request, ignores the range or changes the file. It doesn't use your browser cookies, so a link that requires a signed-in session may fail.
@@ -71,6 +79,8 @@ Each worker fetches 512 KiB at a time. Faster connections pick up more pieces as
 Open **Daily limit** at the top of the dashboard or on the matching phone card. Choose 256 MB, 512 MB, 1 GB, 2 GB, 5 GB or 10 GB. You can also type a custom amount in whole MB, even when Unlimited is selected. One GB equals 1,000 MB.
 
 Choose **Unlimited** to remove the cap or **Pause** (zero MB) to stop managed traffic on that phone. Select **Save limit** to apply the change. Reaching the limit can interrupt a transfer. The counter resets at local midnight.
+
+**The limit is a daily total.** If you've used 5 GB and want another 2 GB, enter 7 GB (7,000 MB). The preview shows what will remain before you save. Entering 2 GB would leave 0 MB. A saved limit applies on future days too. If a temporary limit is active, the dialog shows tomorrow's limit. Saving replaces both.
 
 Merge saves the setting in a local SQLite database using the Windows adapter ID. Check the card after changing USB ports, reinstalling a driver or switching phones. Windows can give the same phone a new ID, and two phones that reuse an adapter share its limit.
 
@@ -102,11 +112,35 @@ The chart shows the last 90 seconds of managed traffic in one-second samples. Ea
 
 While the dashboard requests updates and briefly afterwards, Merge sends ICMP probes to 1.1.1.1. Ping shows the latest round trip. Jitter averages the change between consecutive successful replies. Loss shows the percentage of missed replies over the last 20 probes or fewer. A network that filters ICMP can show missed replies even when websites load.
 
+### Compare Merge with Wi-Fi alone
+
+The optional [performance study](merge/study.py) measures Wi-Fi, the phone and Merge every 30 minutes. Connect exactly one Wi-Fi adapter and one tether, start Merge, then run **one** command from the repository root. Use a fresh output folder for each study. Check the tether label first. The study accepts **USB** or **Bluetooth** and skips adapters listed as **Phone** through the `-Phone` option.
+
+~~~powershell
+# Bluetooth, 20 rounds over 10 hours
+python .\merge\study.py "$env:LOCALAPPDATA\WiFiMerge\Study-Bluetooth"
+
+# USB, 12 rounds over 6 hours
+python .\merge\study.py "$env:LOCALAPPDATA\WiFiMerge\Study-USB" --usb
+~~~
+
+Keep the terminal open. Open **Performance Lab.html** in the output folder to see the results. To resume after an interruption, rerun the same command with the same folder. The script reads `study.sqlite` and marks missed windows. It runs only when you start it. Keep the report and database private if you want to avoid sharing timestamps and daily usage.
+
+Each round downloads one 1 MB file and then four in parallel from Cloudflare on each path. Budget up to **10 MB of mobile payload per round** if Merge sends all its downloads through the phone, plus overhead and retries. The study skips tests when a capped phone has less than 150 MB left. Each direct phone download reserves 1 MB before transfer, even if interrupted.
+
+Read the median change for single and parallel downloads separately. A positive value means Merge finished faster than Wi-Fi in the median paired comparison. Check completion counts too. Failed transfers drop out of speed comparisons. Rates include HTTPS setup and a Cloudflare trace, so they reflect short downloads. A question mark means the study could not match a merged connection to a unique direct public address.
+
 ### Use the proxy in other apps
 
 Set the app's HTTPS proxy to http://127.0.0.1:48179. The HTTP CONNECT proxy accepts public IPv4 destinations on port 443. An IPv6-only site won't load through this proxy. In proxy-only mode, traffic sent outside the proxy follows normal Windows routing, including plain HTTP, UDP and DNS lookups.
 
 Only the optional system installer changes Windows routing. Neither installer adds firewall or antivirus exclusions. The dashboard and proxy listen only on the laptop. Local programs can use both, so run Merge on a computer where you trust the other users. The dashboard checks the host, origin and JSON content type before accepting quota changes.
+
+### Dashboard recovery and checks
+
+The controller checks the dashboard and proxy listeners every two seconds. If Windows closes a listener, Merge tries to reopen it while keeping the other listener and quota counters running.
+
+On December 22, 2026, the installed overview showed the active Windows Wi-Fi profile while the retired worker's status file still named the previous network. The 17 Python tests and both Edge browser checks passed. These covered listener recovery, provider changes, expired labels, saved quotas and the remaining-data preview. Multiple-phone browser checks used simulated links.
 
 ### Startup and daily quota tests
 
@@ -205,7 +239,7 @@ Invoke-RestMethod http://127.0.0.1:48177/api/status |
 
 5. Open [the dashboard](http://127.0.0.1:48177/) or run `build\Open Network Dashboard.cmd`. Jitter usually appears after two refreshes. The dashboard starts in dark mode. Use the sun or moon button to switch themes. A local cookie saves your choice.
 
-Optional phone labels can be supplied in `%ProgramFiles%\Ooredoo Automatic Switch\Dashboard\phone.json` as UTF-8 JSON, for example `{"device":"Android phone","carrier":"Mobile network"}`. The dashboard labels them as saved information. The worker reads the Wi-Fi profile name from Windows. Dashboard clock times use Africa/Tunis.
+You can save a device name in `%ProgramFiles%\Ooredoo Automatic Switch\Dashboard\phone.json` as UTF-8 JSON, for example `{"device":"Android phone"}`. The dashboard ignores saved carrier names. Dashboard clock times use Africa/Tunis.
 
 ### When Windows switches to Bluetooth
 

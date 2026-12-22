@@ -30,6 +30,6 @@ foreach($file in 'Ooredoo Automatic Switch.ps1','network-dashboard\Dashboard.cs'
     $text | Set-Content -LiteralPath (Join-Path $build $file) -Encoding utf8
 }
 $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /optimize+ /platform:x64 /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "/out:$dashboard\Dashboard.exe" "$dashboard\Dashboard.cs"
+& $compiler /nologo /optimize+ /platform:x64 /r:System.Management.dll /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "/out:$dashboard\Dashboard.exe" "$dashboard\Dashboard.cs"
 if($LASTEXITCODE){throw 'Dashboard build failed'}
 'Built locally in build\. Review and run tests before installation.'

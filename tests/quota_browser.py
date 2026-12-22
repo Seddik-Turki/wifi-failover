@@ -68,6 +68,15 @@ async def run(path, ledger):
                 assert await page.locator("#quota-mb").input_value()=="1024"
             await page.locator("#quota-cancel").click()
             print("Saved and reopened",selected)
+        ledger.phone(key).charge(5_000_000_000)
+        await page.reload()
+        await page.locator("#cell-quota button").click()
+        await page.locator("#quota-mb").fill("2000")
+        note = page.locator("#quota-form p").first
+        assert "5,001 MB" in await note.inner_text()
+        await page.locator("#quota-mb").fill("7000")
+        assert "2,000 MB left today" in await note.inner_text()
+        print("Exhausted limit and remaining quota previews passed")
         await browser.close()
 
 

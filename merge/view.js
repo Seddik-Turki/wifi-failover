@@ -6,6 +6,29 @@ let latest;
 const amount = $('#amount');
 const choices = document.querySelector(".choices");
 const preset = () => choices.querySelector("input:checked").value;
+let quotaUsed = 0;
+let quotaNote = '';
+function updateUsage(q) {
+  quotaUsed = q.used;
+  quotaNote = q.daily !== undefined && q.daily !== q.limit
+    ? ' Today only. Tomorrow’s limit is ' + (q.daily == null ? 'unlimited' : q.daily/1e6 + ' MB') + '. Saving replaces both limits.' : '';
+}
+function previewLimit() {
+  const form = document.querySelector('#quota');
+  const note = form.querySelector('p');
+  const cap = selectedMB();
+  const used = quotaUsed / 1e6;
+  const fmtMB = n => n.toLocaleString('en-US', {maximumFractionDigits: 2}) + ' MB';
+  const blocked = Number.isInteger(cap) && cap > 0 && cap <= used;
+  note.classList.toggle('warning', blocked);
+  let result = 'Enter a daily total in whole MB.';
+  if (cap === null) result = 'Unlimited until you change it.';
+  else if (cap === 0) result = 'Paused until you change it.';
+  else if (blocked) result = '0 MB left. To resume today, choose at least ' + fmtMB(Math.floor(used)+1) + ' or Unlimited.';
+  else if (Number.isInteger(cap) && cap > 0) result = fmtMB(cap-used) + ' left today.';
+  note.textContent = fmtMB(used) + ' used today. ' + result + ' Usage resets at midnight.' + quotaNote;
+}
+choices.addEventListener('change', previewLimit);
 function selectCap(value) {
   const match = Array.from(choices.querySelectorAll("input")).find(x=>x.value===String(value));
   (match || choices.querySelector('[value="custom"]')).checked = true;
@@ -21,6 +44,7 @@ choices.onchange = () => {
 amount.oninput = () => {
   choices.querySelector('[value="custom"]').checked = true;
   amount.required = true;
+  previewLimit();
 };
 function selectedMB() {
   const value = preset();
@@ -29,8 +53,10 @@ function selectedMB() {
 function edit(link){
   $('#phone').textContent=link.name;
   $('#quota').dataset.key=link.quota.key;
+  updateUsage(link.quota);
   selectCap(link.quota.limit==null?'unlimited':link.quota.limit/1e6);
   $('#error').textContent='';
+  previewLimit();
   $('dialog').showModal();
 }
 $('#cancel').onclick=()=>$('dialog').close();
@@ -74,6 +100,13 @@ function chart(history){
 function render(data){
   const focused=document.activeElement?.dataset?.quotaFocus;
   latest=data;
+  if ($('dialog').open) {
+    const entry = data?.links?.find(x=>x.quota?.key===$('#quota').dataset.key);
+    if (entry) {
+      updateUsage(entry.quota);
+      previewLimit();
+    }
+  }
   const links=data.links, active=links.filter(l=>l.active).length;
   $('#status').textContent=data.ready ? '● Live · '+new Date().toLocaleTimeString() : 'Waiting for adapter scanner…';
   const mode={system:'net-merge · System-wide',app:'net-merge · Proxy apps',fallback:'Local proxy · Recovering'};
@@ -96,7 +129,7 @@ function render(data){
   $('#cards').replaceChildren(...links.map(l=>{
     const card=$('#card').content.cloneNode(true);
     const put=(s,t)=>card.querySelector(s).textContent=t;
-    put('strong',l.quota?(l.kind==='Phone'?'Phone':l.kind+' phone')+' · '+l.name:l.name);put('.pill',l.state);
+    put('strong',l.quota?[l.kind==='Phone'?'Phone':l.kind+' phone',l.name,l.carrier].filter(Boolean).join(' · '):l.name);put('.pill',l.state);
     const q=l.quality||{};
     put('.meta',l.kind+' · '+l.active+' tunnels · '+(q.error?'Ping unavailable':(q.samples||0)+' samples'));
     card.querySelectorAll('b').forEach((b,i)=>b.textContent=fmt(l.speed[i]));

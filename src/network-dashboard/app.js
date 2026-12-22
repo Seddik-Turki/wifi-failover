@@ -6,6 +6,7 @@ const eventTime = new Intl.DateTimeFormat([], {timeZone: "Africa/Tunis", hour: "
 let direction = "down";
 let current;
 let mergeMode;
+let mobileLinks = [];
 let testing = false;
 const tests = {};
 const testButtons = [...document.querySelectorAll("[data-test]")];
@@ -178,7 +179,10 @@ function render(data) {
   const ready = fresh(data.sampledAt, 18000);
   const phone = data.links?.cell;
   labels.wifi = data.links?.wifi?.name || "Wi-Fi";
-  labels.cell = [phone?.device,phone?.carrier].filter(Boolean).join(" · ") || "Phone";
+  const matching = mobileLinks.filter(x => phone?.adapter ? x.name===phone.adapter : x.kind===phone?.transport);
+  const carrier = phone?.connected && matching.length===1 ? matching[0].carrier : "";
+  labels.cell = [phone?.device || "Phone",carrier].filter(Boolean).join(" · ");
+  byId("cell-name").title = carrier ? "Detected via the tether’s public internet address" : "Carrier unavailable";
   byId("stamp").textContent = ready ? eventTime.format(new Date(data.sampledAt)) : "";
   const transport = phone?.transport === "Bluetooth" ? "Bluetooth" : phone?.connected ? "USB" : "Phone";
   byId("transport").textContent = transport === "Bluetooth" ? "Bluetooth PAN" : transport + " tethering";
@@ -312,6 +316,29 @@ const quotaDialog = byId("quota-dialog");
 const amount = byId("quota-mb");
 const choices = document.querySelector(".choices");
 const preset = () => choices.querySelector("input:checked").value;
+let quotaUsed = 0;
+let quotaNote = '';
+function updateUsage(q) {
+  quotaUsed = q.used;
+  quotaNote = q.daily !== undefined && q.daily !== q.limit
+    ? ' Today only. Tomorrow’s limit is ' + (q.daily == null ? 'unlimited' : q.daily/1e6 + ' MB') + '. Saving replaces both limits.' : '';
+}
+function previewLimit() {
+  const form = document.querySelector('#quota-form');
+  const note = form.querySelector('p');
+  const cap = selectedMB();
+  const used = quotaUsed / 1e6;
+  const fmtMB = n => n.toLocaleString('en-US', {maximumFractionDigits: 2}) + ' MB';
+  const blocked = Number.isInteger(cap) && cap > 0 && cap <= used;
+  note.classList.toggle('warning', blocked);
+  let result = 'Enter a daily total in whole MB.';
+  if (cap === null) result = 'Unlimited until you change it.';
+  else if (cap === 0) result = 'Paused until you change it.';
+  else if (blocked) result = '0 MB left. To resume today, choose at least ' + fmtMB(Math.floor(used)+1) + ' or Unlimited.';
+  else if (Number.isInteger(cap) && cap > 0) result = fmtMB(cap-used) + ' left today.';
+  note.textContent = fmtMB(used) + ' used today. ' + result + ' Usage resets at midnight.' + quotaNote;
+}
+choices.addEventListener('change', previewLimit);
 function selectCap(value) {
   const match = Array.from(choices.querySelectorAll("input")).find(x=>x.value===String(value));
   (match || choices.querySelector('[value="custom"]')).checked = true;
@@ -327,6 +354,7 @@ choices.onchange = () => {
 amount.oninput = () => {
   choices.querySelector('[value="custom"]').checked = true;
   amount.required = true;
+  previewLimit();
 };
 function selectedMB() {
   const value = preset();
@@ -336,8 +364,10 @@ let quotaKey, mergeRequest = 0;
 function editLimit(link) {
   quotaKey = link.quota.key;
   byId("quota-title").textContent = "Daily limit · " + link.name;
+  updateUsage(link.quota);
   selectCap(link.quota.limit == null ? "unlimited" : link.quota.limit / 1e6);
   byId("quota-error").textContent = "";
+  previewLimit();
   quotaDialog.showModal();
 }
 byId("quota-cancel").onclick = () => quotaDialog.close();
@@ -380,7 +410,17 @@ function mergeChart(history) {
   });
 }
 function renderMerge(data) {
-  if (mergeMode !== data?.engine) {
+  const previous = mobileLinks.map(x=>[x.name,x.kind,x.carrier]);
+  mobileLinks = (data?.links || []).filter(x=>x.quota);
+  const changed = JSON.stringify(previous)!==JSON.stringify(mobileLinks.map(x=>[x.name,x.kind,x.carrier]));
+  if (quotaDialog.open) {
+    const entry = data?.links?.find(x=>x.quota?.key===quotaKey);
+    if (entry) {
+      updateUsage(entry.quota);
+      previewLimit();
+    }
+  }
+  if (changed || mergeMode !== data?.engine) {
     mergeMode = data?.engine;
     if (current) render(current);
   }
@@ -425,7 +465,7 @@ function renderMerge(data) {
       item.textContent = text;
       article.append(item);
     };
-    line("strong",x.name+" · "+x.kind+" · "+(x.state==="Limit reached"?x.state:x.health||x.state));
+    line("strong",[x.name,x.kind,x.carrier,x.state==="Limit reached"?x.state:x.health||x.state].filter(Boolean).join(" · "));
     line("p","Merge "+pair(x.speed)+" · "+x.active+" flows");
     line("p","Since connection ↓ "+volume(x.down)+" ↑ "+volume(x.up));
     if (x.physical.every(v=>v!=null)) line("p","Adapter "+pair(x.physical));

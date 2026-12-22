@@ -15,6 +15,8 @@ class TestQuality {
         }
     }
     static void Main(){
+        if(Dashboard.WifiProfile(-1)!="")throw new Exception("Disconnected Wi-Fi retained a name");
+        if(Dashboard.WifiProfile(Int32.MaxValue)!="")throw new Exception("Unrelated network selected");
         Check(new int?[]{},null,null,null);
         Check(new int?[]{44},44,null,0);
         Check(new int?[]{40,60,50},50,15,0);

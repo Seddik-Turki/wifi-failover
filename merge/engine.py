@@ -8,6 +8,7 @@ import http.client
 import ipaddress
 import json
 import os
+import ssl
 from pathlib import Path
 import socket
 import sqlite3
@@ -59,7 +60,10 @@ class Ledger:
     def __init__(self, path, default):
         self.db = sqlite3.connect(path)
         self.db.execute("CREATE TABLE IF NOT EXISTS quotas(phone TEXT PRIMARY KEY, cap INTEGER)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS today_caps(phone TEXT PRIMARY KEY, day TEXT, cap INTEGER)")
         self.db.execute("CREATE TABLE IF NOT EXISTS days(phone TEXT, day TEXT, n INTEGER, PRIMARY KEY(phone,day))")
+        with contextlib.suppress(sqlite3.Error):
+            self.db.execute("CREATE TABLE IF NOT EXISTS providers(phone TEXT PRIMARY KEY, name TEXT, seen INTEGER)")
         self.default = default
         self.phones = {}
 
@@ -75,13 +79,15 @@ class Budget:
         self.db = ledger.db
         self.key = key
         row = self.db.execute("SELECT cap FROM quotas WHERE phone=?", (key,)).fetchone()
-        self.limit = row[0] if row else ledger.default
+        self.daily = row[0] if row else ledger.default
         self.day = None
         self.refresh()
 
     def refresh(self):
         day = datetime.date.today().isoformat()
         if self.day != day:
+            override = self.db.execute("SELECT cap FROM today_caps WHERE phone=? AND day=?", (self.key,day)).fetchone()
+            self.limit = override[0] if override else self.daily
             row = self.db.execute("SELECT n FROM days WHERE phone=? AND day=?", (self.key,day)).fetchone()
             self.reserved = row[0] if row else 0
             self.used = self.reserved
@@ -93,11 +99,12 @@ class Budget:
             raise ValueError("Invalid quota")
         cap = None if mb is None else mb*1000000
         with self.db:
+            self.db.execute("DELETE FROM today_caps WHERE phone=?", (self.key,))
             self.db.execute("INSERT OR REPLACE INTO quotas VALUES(?,?)", (self.key,cap))
-        self.limit = cap
+        self.daily = self.limit = cap
 
     def status(self):
-        return dict(key=self.key, remaining=self.refresh(), limit=self.limit, used=self.used)
+        return dict(key=self.key, remaining=self.refresh(), limit=self.limit, used=self.used, daily=self.daily)
 
     def charge(self, n):
         left = self.refresh()
@@ -115,6 +122,36 @@ class Budget:
         self.used += n
 
 
+def provider_label(org):
+    asn, _, name = org.strip().partition(" ")
+    if not asn.startswith("AS") or not asn[2:].isdigit() or not name.isprintable():
+        return ""
+    for fragment, label in (("tunisie telecom", "Tunisie Telecom (TT)"),
+                            ("ooredoo", "Ooredoo"), ("tunisiana", "Ooredoo"),
+                            ("orange tunisie", "Orange Tunisie"), ("orange tunisia", "Orange Tunisie")):
+        if fragment in name.casefold():
+            return label
+    return name.strip()[:60]
+
+
+def lookup_provider(row):
+    """Query the tether's public network owner without using the default route."""
+    host = "ipinfo.io"
+    addr = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(12 if row["kind"] == "Bluetooth" else 6)
+        sock.setsockopt(socket.IPPROTO_IP, 31, struct.pack("!I", row["index"]))
+        sock.bind((row["ip"], 0))
+        sock.connect(addr)
+        with ssl.create_default_context().wrap_socket(sock, server_hostname=host) as tls:
+            tls.sendall(b"GET /org HTTP/1.1\r\nHost: ipinfo.io\r\nConnection: close\r\n\r\n")
+            with http.client.HTTPResponse(tls) as response:
+                response.begin()
+                if response.status != 200:
+                    return ""
+                return provider_label(response.read(512).decode("utf-8"))
+
+
 class Link:
     def __init__(self, row):
         self.row = row
@@ -126,6 +163,42 @@ class Link:
         self.speed = [0, 0]
         self.last = [0, 0]
         self.at = time.monotonic()
+        self.provider = ""
+        self.last_provider = ""
+        self.seen = 0
+        self.detached = False
+        self.check_after = 0
+        self.checking = False
+
+    def carrier(self):
+        if self.provider and time.monotonic() < self.check_after + 20:
+            return self.provider
+        if self.last_provider and 0 <= time.time() - self.seen < 86400:
+            return self.last_provider
+        return ""
+
+    def restore_provider(self):
+        with contextlib.suppress(sqlite3.Error):
+            saved = self.budget.db.execute("SELECT name, seen FROM providers WHERE phone=?",
+                                           (self.budget.key,)).fetchone()
+            if saved and isinstance(saved[0], str) and isinstance(saved[1], int):
+                self.last_provider, self.seen = saved
+
+    async def detect(self):
+        try:
+            try:
+                name = await aio.wait_for(aio.to_thread(lookup_provider, self.row), 30)
+            except (OSError, ValueError, http.client.HTTPException):
+                name = ""
+            self.provider = name
+            self.check_after = time.monotonic() + (120 if name else 45)
+            if name and self.budget and not self.detached:
+                self.last_provider, self.seen = name, int(time.time())
+                with contextlib.suppress(sqlite3.Error), self.budget.db as db:
+                    db.execute("INSERT OR REPLACE INTO providers VALUES(?,?,?)",
+                               (self.budget.key, name, self.seen))
+        finally:
+            self.checking = False
 
     @property
     def mobile(self):
@@ -182,7 +255,10 @@ class Pool:
                 link = Link(row)
                 if link.mobile:
                     link.budget = self.ledger.phone(hashlib.sha256(row["id"].encode()).hexdigest())
+                    link.restore_provider()
             links[key] = link
+        for key in self.links.keys() - links.keys():
+            self.links[key].detached = True
         self.links = links
         self.ready.set()
 
@@ -275,11 +351,31 @@ class Pool:
             self.history = self.history[-90:]
             prev, last = now, self.total.copy()
 
+    async def providers(self):
+        async with aio.TaskGroup() as group:
+            while True:
+                now = time.monotonic()
+                if now < self.view_until:
+                    for x in self.links.values():
+                        if x.mobile and not x.checking and now >= x.check_after and self.eligible(x):
+                            x.checking = True
+                            group.create_task(x.detect())
+                await aio.sleep(2)
+
+    def overview(self, raw):
+        data = json.loads(raw)
+        cell = data["links"]["cell"]
+        matches = [x for x in self.links.values() if x.mobile and
+                   (x.row["name"] == cell["adapter"] if cell.get("adapter")
+                    else x.row["kind"] == cell.get("transport"))]
+        cell["carrier"] = matches[0].carrier() if cell.get("connected") and len(matches)==1 else ""
+        return json.dumps(data).encode()
+
     def status(self):
         mode=self.router.mode
         return dict(ready=self.ready.is_set(), history=self.history, total=self.total, engine=mode,
                     links=[dict(name=x.row['name'], kind=x.row['kind'], quality=x.row['quality'],
-                                health=self.router.health.get((mode,x.row["name"])),
+                                carrier=x.carrier(), health=self.router.health.get((mode,x.row["name"])),
                                 active=x.active+(getattr(x,"tun_active",0) if mode=="system" else 0),
                                 down=x.down, up=x.up, speed=x.speed,
                                 quota=x.budget.status() if x.mobile else None,
@@ -342,7 +438,8 @@ class Pool:
             elif method != "GET":
                 raise ValueError()
             elif path == "/api/overview":
-                body = await aio.to_thread(service_request,"/api/status")
+                self.view_until = time.monotonic()+10
+                body = self.overview(await aio.to_thread(service_request,"/api/status"))
                 mime = "application/json"
             elif path == "/api/status":
                 self.view_until = time.monotonic()+10
@@ -433,6 +530,23 @@ async def watch(pool, phones):
         await aio.sleep(2)
 
 
+async def keep_listening(server, handler, port, interval=2):
+    """Windows can close a listening socket after an accept error while the server task stays alive."""
+    try:
+        while True:
+            await aio.sleep(interval)
+            if server.is_serving() and any(s.fileno() >= 0 for s in server.sockets):
+                continue
+            server.close()
+            try:
+                server = await aio.start_server(handler, LOCAL, port)
+            except OSError:
+                # A transient bind failure must not stop the other listener or reset quotas.
+                continue
+    finally:
+        server.close()
+
+
 async def run(phones, limit):
     root = Path(os.environ["LOCALAPPDATA"])/"WiFiMerge"
     root.mkdir(exist_ok=True)
@@ -442,11 +556,12 @@ async def run(phones, limit):
         async with aio.TaskGroup() as tasks:
             tasks.create_task(watch(pool, phones))
             tasks.create_task(pool.tick())
+            tasks.create_task(pool.providers())
             binary=HERE.parent/"build"/"MergeRouter.exe"
             if binary.exists():
                 tasks.create_task(pool.router.supervise(binary))
-            tasks.create_task(proxy.serve_forever())
-            tasks.create_task(ui.serve_forever())
+            tasks.create_task(keep_listening(proxy, pool.proxy, PROXY))
+            tasks.create_task(keep_listening(ui, pool.dashboard, UI))
 
 
 if __name__ == "__main__":

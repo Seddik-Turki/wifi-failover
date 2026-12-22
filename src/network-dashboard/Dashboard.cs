@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -104,7 +105,21 @@ sealed class Dashboard : ServiceBase {
     volatile bool closing;
     int port=48177;
     int pending;
-    string lastWifi="", lastPhone="";
+    string lastWifi="", lastPhone="", logWifi="";
+    internal static string WifiProfile(int index) {
+        if(index<=0)return "";
+        try {
+            using(var search=new ManagementObjectSearcher(@"root\StandardCimv2",
+                "SELECT Name FROM MSFT_NetConnectionProfile WHERE InterfaceIndex="+index)) {
+                search.Options.Timeout=TimeSpan.FromSeconds(2);
+                using(var profiles=search.Get()) {
+                    foreach(ManagementObject profile in profiles)
+                        using(profile) return profile["Name"] as string ?? "";
+                }
+            }
+        } catch(ManagementException) {} catch(COMException) {} catch(UnauthorizedAccessException) {}
+        return "";
+    }
     [DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint dest, out uint index);
     static object Get(Map row,string key) {object value;return row.TryGetValue(key,out value)?value:null;}
     static bool Up(NetworkInterface nic) {return nic!=null && nic.OperationalStatus==OperationalStatus.Up;}
@@ -187,8 +202,8 @@ sealed class Dashboard : ServiceBase {
     void LoadLog(string transport) {
         string path=Path.Combine(dir,"health.jsonl");
         var t=File.GetLastWriteTimeUtc(path);
-        if(t==logTime && transport==lastPhone) return;
-        logTime=t; lastPhone=transport;
+        if(t==logTime && transport==lastPhone && logWifi==lastWifi) return;
+        logTime=t; lastPhone=transport; logWifi=lastWifi;
         checkW=new Map();checkP=new Map();speedW=new Map();speedP=new Map();
         events.Clear();
         bool? prev=null;
@@ -205,7 +220,7 @@ sealed class Dashboard : ServiceBase {
                         string mode=Get(row,"Transport") as string ?? "USB";
                         if(prev.HasValue && prev.Value!=phone) events.Insert(0,new {time=Get(row,"UTC"),route=phone?"cell":"wifi",transport=mode});
                         prev=phone;
-                        if(Get(row,"WiFiName") as string==lastWifi || String.IsNullOrEmpty(lastWifi)) {
+                        if(lastWifi.Length>0 && Get(row,"WiFiName") as string==lastWifi) {
                             checkW=row;
                             if(Convert.ToDouble(Get(row,"WiFiMbps"))>0)speedW=row;
                         }
@@ -241,15 +256,20 @@ sealed class Dashboard : ServiceBase {
             var c=Link(bluetooth?b:p,"cell",out ci);
             var a=Link(w,"wifi",out wi);
             var tun=Link(all.FirstOrDefault(n=>n.Description=="Speedify Tunnel"),"tunnel",out ti);
-            if(!String.IsNullOrEmpty(Get(monitor,"WiFiName") as string))lastWifi=(string)monitor["WiFiName"];
-            a["name"]=Up(w)?lastWifi:"";
+            string profile=WifiProfile(wi);
+            if(profile!=lastWifi) {
+                lastWifi=profile;
+                history.Clear();
+                a["down"]=a["up"]=a["seconds"]=null;
+            }
+            a["name"]=profile;
             a["adapter"]=Up(w)?w.Name:"";
             c["adapter"]=bluetooth?b.Name:Up(p)?p.Name:"";
             a["quality"]=wifiQuality.Read(w,lastWifi);
             c["quality"]=phoneQuality.Read(bluetooth?b:p,mode);
             c["transport"]=mode;
             var phone=Read(Path.Combine(root,"phone.json"));
-            c["device"]=Get(phone,"device")??"Phone";c["carrier"]=Get(phone,"carrier")??"";c["confirmed"]=false;
+            c["device"]=Get(phone,"device")??"Phone";c["carrier"]="";c["confirmed"]=false;
             c["usbError"]=mode=="None" && UsbError();
             string route=best==wi?"wifi":best==ci?"cell":best==0?null:"other";
             var total=new {down=Sum(a,c,"down"),up=Sum(a,c,"up")};

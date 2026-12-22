@@ -26,6 +26,105 @@ class Network(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.pool.ledger.db.close)
         self.pool.update(rows())
 
+    async def test_listener_recovery(self):
+        async def hello(reader, writer):
+            writer.write(b"ready")
+            writer.close()
+
+        server = await asyncio.start_server(hello, engine.LOCAL, 0)
+        port = server.sockets[0].getsockname()[1]
+        real_start = asyncio.start_server
+        attempts = 0
+        ready = asyncio.Event()
+        async def retry(*args):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise OSError("temporarily busy")
+            new = await real_start(*args)
+            ready.set()
+            return new
+
+        with patch.object(asyncio, "start_server", retry):
+            task = asyncio.create_task(engine.keep_listening(server, hello, port, .02))
+            try:
+                server.close()
+                await asyncio.wait_for(ready.wait(), 3)
+                reader, writer = await asyncio.open_connection(engine.LOCAL, port)
+                self.assertEqual(await asyncio.wait_for(reader.read(5), 2), b"ready")
+                writer.close()
+                await writer.wait_closed()
+                self.assertEqual(attempts, 2)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_provider_changes_and_unavailable(self):
+        a,b=list(self.pool.links.values())[-2:]
+        cell=dict(connected=True,transport="USB",carrier="Ooredoo")
+        def label():
+            raw=json.dumps({"links":{"cell":cell}})
+            return json.loads(self.pool.overview(raw))["links"]["cell"]["carrier"]
+        tt=engine.provider_label("AS327934 SOCIETE NATIONALE DES TELECOMMUNICATIONS (Tunisie Telecom)")
+        self.assertEqual(tt,"Tunisie Telecom (TT)")
+        self.assertEqual(engine.provider_label("AS123 Ooredoo Tunisie"),"Ooredoo")
+        with patch.object(engine,"lookup_provider",side_effect=[tt,"Orange Tunisie","Ooredoo",TimeoutError()]):
+            await a.detect()
+            await b.detect()
+            self.assertEqual(label(),"")
+            cell["adapter"]=a.row["name"]
+            self.assertEqual(label(),tt)
+            await a.detect()
+            self.assertEqual(label(),"Ooredoo")
+            await a.detect()
+            self.assertEqual(label(),"Ooredoo")
+            self.assertEqual(b.carrier(),"Orange Tunisie")
+        self.pool.update([])
+        self.assertEqual(label(),"")
+        self.pool.update(rows())
+        self.assertEqual(label(),"Ooredoo")
+        restored=list(self.pool.links.values())[-2]
+        with patch.object(engine.time,"time",return_value=restored.seen+86400):
+            self.assertEqual(label(),"")
+        with patch.object(engine,"lookup_provider",return_value=tt):
+            await restored.detect()
+            self.assertEqual(label(),tt)
+        self.pool.ledger.db.execute("DROP TABLE providers")
+        with patch.object(engine,"lookup_provider",return_value="Orange Tunisie"):
+            await restored.detect()
+            self.assertEqual(label(),"Orange Tunisie")
+
+    async def test_closed_socket_on_still_serving_server(self):
+        from unittest.mock import Mock
+        stale, replacement = Mock(), Mock()
+        stale.is_serving.return_value = True
+        stale.sockets = [Mock()]
+        stale.sockets[0].fileno.return_value = -1
+        with patch.object(asyncio, "start_server", new=AsyncMock(return_value=replacement)) as bind:
+            with patch.object(asyncio, "sleep", new=AsyncMock(side_effect=[None, asyncio.CancelledError()])):
+                with self.assertRaises(asyncio.CancelledError):
+                    await engine.keep_listening(stale, self.pool.dashboard, engine.UI)
+            bind.assert_awaited_once_with(self.pool.dashboard, engine.LOCAL, engine.UI)
+            stale.close.assert_called_once()
+            replacement.close.assert_called_once()
+
+    async def test_today_only_limit(self):
+        ledger=self.pool.ledger
+        b=ledger.phone("special")
+        b.set_limit(2000)
+        day=engine.datetime.date.today()
+        with ledger.db:
+            ledger.db.execute("INSERT INTO today_caps VALUES(?,?,?)",(b.key,day.isoformat(),7000000000))
+        restored=engine.Budget(ledger,b.key)
+        restored.charge(5000000000)
+        self.assertEqual(engine.Budget(ledger,b.key).refresh(),2000000000)
+        with patch.object(engine.datetime,"date") as clock:
+            clock.today.return_value=day+engine.datetime.timedelta(days=1)
+            self.assertEqual(restored.status()["limit"],2000000000)
+            self.assertEqual(restored.used,0)
+        restored.set_limit(0)
+        self.assertEqual(engine.Budget(ledger,b.key).refresh(),0)
+
     async def test_shared_allowance(self):
         router=self.pool.router
         paths=router.control(dict(Mode="waiting"))["Paths"]
