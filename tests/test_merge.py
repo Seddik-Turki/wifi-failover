@@ -141,6 +141,66 @@ class Network(unittest.IsolatedAsyncioTestCase):
         request["Epoch"]=router.control(dict(Mode="app"))["Paths"][-2]["Epoch"]
         self.assertEqual(router.control(request)["Grant"],65536)
 
+    async def test_same_adapter_switches_between_phone_and_wifi(self):
+        row=rows()[0]
+        router=self.pool.router
+        hotspot=dict(row,kind="Phone",profile="Redmi 13C")
+        self.pool.update([hotspot])
+        path=router.control(dict(Mode="system"))["Paths"][0]
+        grant=dict(Mode="reserve",Need=512,Key=path["Key"],Epoch=path["Epoch"])
+        self.assertEqual(router.control(grant)["Grant"],65536)
+        self.pool.update([dict(row,profile="Home")])
+        self.assertEqual(router.control(dict(Mode="system"))["Paths"][0]["Key"],"")
+        self.assertIsNone(self.pool.status()["links"][0]["quota"])
+        self.assertEqual(router.control(grant)["Grant"],0)
+        self.pool.update([hotspot])
+        self.assertEqual(self.pool.status()["links"][0]["quota"]["used"],65536)
+
+    async def test_shared_gateway_selection(self):
+        a,b=rows()[:2]
+        a.update(gateway="10.0.0.1/mac1",linkMbps=400)
+        b.update(gateway="10.0.0.1/mac1",linkMbps=200)
+        self.pool.update([a,b])
+        def paths():
+            return self.pool.router.control(dict(Mode="system"))["Paths"]
+        self.assertEqual([p["Group"] for p in paths()],[a["name"]]*2)
+        first,second=self.pool.links.values()
+        self.assertIs(self.pool.choose(set()),first)
+        self.assertIs(self.pool.choose({first}),second)
+        first.connect=AsyncMock(side_effect=OSError())
+        second.connect=AsyncMock(return_value="ok")
+        self.assertEqual(await self.pool.dial(["addr"]),(second,"ok"))
+        self.pool.update([a,dict(b,linkMbps=440)])
+        self.assertEqual(paths()[0]["Group"],a["name"])
+        self.pool.update([a,dict(b,linkMbps=500)])
+        self.assertEqual(paths()[0]["Group"],b["name"])
+        for gw in (None,"10.0.0.1/mac2","10.0.0.2/mac1"):
+            self.pool.update([a,dict(b,gateway=gw)])
+            self.assertTrue(all(not p["Group"] for p in paths()))
+            self.assertTrue(all(not x["role"] for x in self.pool.status()["links"]))
+        self.pool.update([a,dict(b,kind="Phone",linkMbps=999)])
+        self.assertEqual(paths()[0]["Group"],b["name"])
+        self.assertTrue(paths()[1]["Key"])
+        self.assertEqual(paths()[0]["Key"],paths()[1]["Key"])
+        primary,other=self.pool.links.values()
+        self.assertIs(primary.budget,other.budget)
+        primary.budget.charge(1000000)
+        for mode in ("system","app"):
+            self.assertEqual([x["Remaining"] for x in self.pool.router.control(dict(Mode=mode))["Paths"]],[0,0])
+        with self.assertRaises(ConnectionError):
+            self.pool.choose(set())
+        for survivor in (a,dict(a,gateway=None),a):
+            self.pool.update([survivor])
+            self.assertFalse(paths()[0]["Group"])
+            self.assertEqual(paths()[0]["Remaining"],0)
+            with self.assertRaises(ConnectionError):
+                self.pool.choose(set())
+        self.pool.update([dict(a,gateway="new/router")])
+        self.assertEqual(paths()[0]["Key"],"")
+        self.pool.update([a,dict(b,kind="Phone")])
+        self.pool.update([dict(a,profile="new network")])
+        self.assertEqual(paths()[0]["Key"],"")
+
     async def test_router_recovery(self):
         router=self.pool.router
         stat=dict(Name="path-2",IP="127.0.0.2",Active=1,BytesIn=20,BytesOut=3,State="up")
@@ -191,6 +251,21 @@ class Network(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.pool.total,[16384,16384])
         self.assertEqual([x.used for x in self.pool.ledger.phones.values()],[8192,8192])
         self.assertTrue(all(x.down==4096 and x.up==4096 for x in self.pool.links.values()))
+
+    async def test_retry_changes_path_and_respects_limits(self):
+        a,b,c,d = self.pool.links.values()
+        for link in (a,b,c,d):
+            link.connect = AsyncMock(return_value="connected")
+        self.pool.update(rows()[:2])
+        self.pool.router.child = True
+        with patch.object(self.pool.router,"fresh",return_value=True):
+            self.assertEqual(await self.pool.dial(["addr"],a.row["id"]),(b,"connected"))
+            b.connect.side_effect = OSError()
+            self.assertEqual(await self.pool.dial(["addr"],a.row["id"]),(a,"connected"))
+        self.pool.update(rows()[:1]+rows()[2:])
+        for link in list(self.pool.links.values())[1:]:
+            link.budget.charge(1000000)
+        self.assertIs(self.pool.choose(set(),a.row["id"]),a)
 
     async def test_drop_rejoin(self):
         old = list(self.pool.links.values())
@@ -337,6 +412,24 @@ class FileTests(unittest.TestCase):
                            "ETag":'"v2"' if fault=="changed" else '"v1"'}
                 return r
         return Connection
+
+    def test_retry_worker_token(self):
+        tokens = []
+        class Conn(self.factory("timeout")):
+            def set_tunnel(self,host,port,headers):
+                tokens.append(headers.get("X-Merge-Worker"))
+            def getresponse(self):
+                if len(tokens)==2:
+                    raise TimeoutError()
+                r = super().getresponse()
+                r.will_close = len(tokens)==3
+                return r
+        with patch("download.http.client.HTTPSConnection",side_effect=lambda *a,**kw:Conn()):
+            download("https://example.org/file",self.path,1,1024)
+        self.assertEqual(self.path.read_bytes(),self.data)
+        self.assertEqual(tokens[:3],[None,tokens[1],tokens[1]])
+        self.assertNotEqual(tokens[3],tokens[1])
+        self.assertRegex(tokens[1],"^[a-f0-9]{32}$")
 
     def test_parallel_hash(self):
         digest=hashlib.sha256(self.data).hexdigest()

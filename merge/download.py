@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import ssl
+import secrets
 import tempfile
 import threading
 from urllib.parse import urlsplit
@@ -29,11 +30,11 @@ def download(url, output, workers=6, size=524288, sha256=None, factory=None, can
     path = (u.path or "/") + ("?" + u.query if u.query else "")
     ctx = ssl.create_default_context()
 
-    def connect():
+    def connect(token=None):
         if factory:
             return factory()
         c = http.client.HTTPSConnection("127.0.0.1", 48179, context=ctx, timeout=20)
-        c.set_tunnel(u.hostname, 443)
+        c.set_tunnel(u.hostname, 443, headers={"X-Merge-Worker":token} if token else {})
         return c
 
     headers = {"Accept-Encoding": "identity", "Host": u.hostname}
@@ -53,6 +54,7 @@ def download(url, output, workers=6, size=524288, sha256=None, factory=None, can
     stop = threading.Event()
 
     def worker():
+        token = secrets.token_hex(16)
         c = None
         try:
             while not stop.is_set():
@@ -66,7 +68,7 @@ def download(url, output, workers=6, size=524288, sha256=None, factory=None, can
                     check_cancelled()
                     try:
                         if c is None:
-                            c = connect()
+                            c = connect(token)
                         c.request("GET", path, headers={**headers, "Range": f"bytes={start}-{end}",
                                                        "If-Match": etag})
                         r = c.getresponse()
@@ -82,11 +84,16 @@ def download(url, output, workers=6, size=524288, sha256=None, factory=None, can
                             data.extend(chunk)
                         if len(data) != n:
                             raise IOError("Partial or oversized range")
+                        if getattr(r, "will_close", False):
+                            c.close()
+                            c = None
+                            token = secrets.token_hex(16)
                         break
                     except (OSError, http.client.HTTPException):
                         if c:
                             c.close()
                         c = None
+                        check_cancelled()
                         if attempt == 2:
                             raise
                 with lock:

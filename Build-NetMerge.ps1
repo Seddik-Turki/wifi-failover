@@ -21,6 +21,9 @@ tar.exe -xf "$tree\source.tar" -C $tree
 if($LASTEXITCODE){throw 'Cannot extract net-merge'}
 New-Item -ItemType Directory "$tree\cmd\wifi-merge" | Out-Null
 Copy-Item "$PSScriptRoot\native\*.go" "$tree\cmd\wifi-merge"
+Copy-Item "$PSScriptRoot\native\adaptive\*.go" "$tree\internal\engine"
+git -C $tree apply --whitespace=nowarn "$PSScriptRoot\native\adaptive.patch"
+if($LASTEXITCODE){throw 'Adaptive scheduling hooks failed'}
 $flow=Join-Path $tree 'internal\engine\flowconn.go'
 $s=[IO.File]::ReadAllText($flow)
 $edits=[ordered]@{

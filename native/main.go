@@ -28,9 +28,9 @@ import (
 // Only the app-mode child accepts dial requests. The SYSTEM task never accepts
 // commands, paths, executable names, addresses or ports from the dashboard.
 type path struct {
-	Name, IP, Key, Epoch string
-	Index                int
-	Remaining            int64
+	Name, IP, Key, Epoch, Group string
+	Index                       int
+	Remaining                   int64
 }
 type policy struct {
 	Paths []path
@@ -208,6 +208,7 @@ func main() {
 	}
 	system := len(os.Args) == 2 && os.Args[1] == "-system"
 	scheduler := engine.NewScheduler(nil)
+	scheduler.Adaptive = true
 	scheduler.SetAuto(true)
 	bal := engine.NewBalancer(scheduler)
 	bal.ConnectTimeout = 2500 * time.Millisecond
@@ -296,7 +297,13 @@ func main() {
 			failures = 0
 		}
 		if !unavailable || failures >= 3 {
-			scheduler.Update(links)
+			groups := make(map[string]string)
+			for _, row := range r.Paths {
+				if row.Group != "" {
+					groups[row.Name] = row.Group
+				}
+			}
+			scheduler.UpdateGrouped(links, groups)
 		}
 		now := time.Now()
 		scheduler.Tick(now.Sub(last))

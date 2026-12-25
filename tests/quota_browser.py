@@ -13,7 +13,9 @@ import engine
 
 async def run(path, ledger):
     pool = engine.Pool(ledger)
-    pool.update([dict(id="fixture",name="Phone A",index=0,kind="USB",ip="127.0.0.2",rx=0,tx=0,quality={})])
+    pool.update([dict(id="fixture",name="Phone A",index=0,kind="Phone",ip="127.0.0.2",rx=0,tx=0,quality={})])
+    link=next(iter(pool.links.values()))
+    link.last_provider,link.seen="Example ISP",int(engine.time.time())
     key = pool.status()["links"][0]["quota"]["key"]
     edge = Path(os.environ["ProgramFiles(x86)"])/"Microsoft/Edge/Application/msedge.exe"
     async def serve(reader,writer):
@@ -21,7 +23,7 @@ async def run(path, ledger):
             _,request,_=await engine.request(reader)
             files=root/"src"/"network-dashboard"
             if request=="/api/status":
-                body=b'{"links":{"cell":{"connected":true,"adapter":"Phone A"}}}'
+                body=b'{"links":{"cell":{"connected":true,"adapter":"Phone A","transport":"Hotspot","device":"Example hotspot","confirmed":true}}}'
                 mime="application/json"
             elif request in ("/","/app.js","/style.css"):
                 filename,mime={"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
@@ -49,6 +51,9 @@ async def run(path, ledger):
         origin=f"http://127.0.0.1:{site.sockets[0].getsockname()[1]}"
         engine.ORIGINS=(origin,)
         await page.goto(origin+"/")
+        await page.wait_for_selector("#cell-name:has-text('Example hotspot'):has-text('Example ISP')")
+        assert "Wi-Fi hotspot" in await page.locator("#transport").inner_text()
+        assert "Saved name" not in await page.locator("#cell-status").inner_text()
         for value in [512,1000,1024,0,None]:
             await page.locator("#cell-quota button").click()
             selected = "unlimited" if value is None else "custom" if value==1024 else str(value)
@@ -77,6 +82,17 @@ async def run(path, ledger):
         await page.locator("#quota-mb").fill("7000")
         assert "2,000 MB left today" in await note.inner_text()
         print("Exhausted limit and remaining quota previews passed")
+        await page.locator("#quota-cancel").click()
+        wifi=[dict(id=str(i),name="Radio "+str(i),kind="Wi-Fi",index=i,ip="127.0.0."+str(i),
+                   rx=0,tx=0,quality={},gateway="test/router",linkMbps=i*100) for i in (2,3)]
+        pool.update(wifi)
+        await page.wait_for_selector("#merge-summary:has-text('Shared router'):has-text('Radio 3')")
+        assert await page.locator("#merge-links").get_by_text("Backup · Shared router",exact=False).count()==1
+        assert await page.locator("#limits button").count()==0
+        pool.update([wifi[0],dict(wifi[1],gateway="other/router")])
+        await page.wait_for_function("!document.querySelector('#merge-summary').textContent.includes('Shared router')")
+        assert "Shared router" not in await page.locator("#merge-links").inner_text()
+        print("Shared router and independent network transition passed")
         await browser.close()
 
 

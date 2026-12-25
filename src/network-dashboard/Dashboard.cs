@@ -105,7 +105,7 @@ sealed class Dashboard : ServiceBase {
     volatile bool closing;
     int port=48177;
     int pending;
-    string lastWifi="", lastPhone="", logWifi="";
+    string lastWifi="", lastPhone="", logWifi="", lastMobile="";
     internal static string WifiProfile(int index) {
         if(index<=0)return "";
         try {
@@ -120,11 +120,36 @@ sealed class Dashboard : ServiceBase {
         } catch(ManagementException) {} catch(COMException) {} catch(UnauthorizedAccessException) {}
         return "";
     }
+    // Wi-Fi has no universal phone flag. Prefer exact profile overrides,
+    // then common default handset names. Metered alone also describes home LTE.
+    internal static bool PhoneProfile(string name,Map config) {
+        if(String.IsNullOrWhiteSpace(name))return false;
+        foreach(string key in new[]{"wifiProfiles","mobileProfiles"}) {
+            var names=Get(config,key) as System.Collections.IEnumerable;
+            if(names==null || names is string)continue;
+            foreach(var value in names)if(String.Equals(value as string,name,StringComparison.Ordinal))return key=="mobileProfiles";
+        }
+        return System.Text.RegularExpressions.Regex.IsMatch(name.Trim(),
+            @"^(?:(?:redmi|poco|xiaomi|oppo|realme|vivo|oneplus|pixel|motorola|moto|honor|infinix|tecno|nothing phone)[ _-]+(?:[a-z]{0,5}[ _-]?)?\d|(?:samsung[ _-]+)?galaxy[ _-]+(?:[a-z]\d|z[ _-]?(?:fold|flip)|note|tab)|android(?:ap|[ _-]+hotspot)|iphone(?:\b|[ _-])|(?:.+['’]s )?(?:iphone\b|galaxy [a-z]\d|pixel \d))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+    internal static Map ProfileSettings() {
+        string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "Ooredoo Automatic Switch","Dashboard","phone.json");
+        try {return new JavaScriptSerializer().Deserialize<Map>(File.ReadAllText(path)) ?? new Map();}
+        catch {return new Map();}
+    }
     [DllImport("iphlpapi.dll")] static extern int GetBestInterface(uint dest, out uint index);
     static object Get(Map row,string key) {object value;return row.TryGetValue(key,out value)?value:null;}
     static bool Up(NetworkInterface nic) {return nic!=null && nic.OperationalStatus==OperationalStatus.Up;}
     static NetworkInterface Find(NetworkInterface[] all,string id) {
         return all.FirstOrDefault(n=>n.Id.Trim('{','}').Equals(id,StringComparison.OrdinalIgnoreCase));
+    }
+    static NetworkInterface Hotspot(NetworkInterface[] all,Map phone) {
+        string alias=Get(phone,"hotspotAdapter") as string;
+        return all.FirstOrDefault(n=>Up(n) && n.NetworkInterfaceType==NetworkInterfaceType.Wireless80211 &&
+            !n.Id.Trim('{','}').Equals(wifi,StringComparison.OrdinalIgnoreCase) &&
+            n.Name.Equals(alias,StringComparison.OrdinalIgnoreCase));
     }
     Map Read(string path) {
         try {return json.Deserialize<Map>(File.ReadAllText(path)) ?? new Map();} catch {return new Map();}
@@ -182,7 +207,10 @@ sealed class Dashboard : ServiceBase {
                         seconds=dt;received=rx-old[1];sent=tx-old[2];
                         down=received*8e-6/dt; up=sent*8e-6/dt;
                     }
-                    if(key=="cell") usage+=rx-old[1]+tx-old[2];
+                    // A wired/PAN link keeps its identity even if the page was idle.
+                    // Wireless samples must be classified after reading the profile.
+                    if(key=="cell" && nic.NetworkInterfaceType!=NetworkInterfaceType.Wireless80211)
+                        usage+=rx-old[1]+tx-old[2];
                 }
                 previous[key]=new long[]{index,rx,tx,tick};
             } catch {error=true;}
@@ -251,9 +279,22 @@ sealed class Dashboard : ServiceBase {
             var w=Find(all,wifi);var p=Find(all,usb);var b=Find(all,pan);
             uint best;GetBestInterface(0x01010101,out best);
             bool bluetooth=Up(b) && (!Up(p)||b.GetIPProperties().GetIPv4Properties().Index==best);
-            string mode=bluetooth?"Bluetooth":Up(p)?"USB":"None";
+            var phone=Read(Path.Combine(root,"phone.json"));
+            var hotspot=Hotspot(all,phone);
+            var mobile=hotspot??(bluetooth?b:p);
+            string mode=hotspot!=null?"Hotspot":bluetooth?"Bluetooth":Up(p)?"USB":"None";
             int wi,ci,ti;
-            var c=Link(bluetooth?b:p,"cell",out ci);
+            var c=Link(mobile,"cell",out ci);
+            string network=hotspot==null?"":WifiProfile(ci);
+            if(hotspot!=null && !PhoneProfile(network,phone))mode="Wi-Fi";
+            string identity=mode+"/"+network;
+            if(identity==lastMobile && mode=="Hotspot" && c["received"]!=null)
+                usage+=(long)c["received"]+(long)c["sent"];
+            if(identity!=lastMobile) {
+                lastMobile=identity;
+                history.Clear();
+                c["down"]=c["up"]=c["seconds"]=c["received"]=c["sent"]=null;
+            }
             var a=Link(w,"wifi",out wi);
             var tun=Link(all.FirstOrDefault(n=>n.Description=="Speedify Tunnel"),"tunnel",out ti);
             string profile=WifiProfile(wi);
@@ -264,12 +305,13 @@ sealed class Dashboard : ServiceBase {
             }
             a["name"]=profile;
             a["adapter"]=Up(w)?w.Name:"";
-            c["adapter"]=bluetooth?b.Name:Up(p)?p.Name:"";
+            c["adapter"]=Up(mobile)?mobile.Name:"";
             a["quality"]=wifiQuality.Read(w,lastWifi);
-            c["quality"]=phoneQuality.Read(bluetooth?b:p,mode);
+            c["quality"]=phoneQuality.Read(mobile,identity);
             c["transport"]=mode;
-            var phone=Read(Path.Combine(root,"phone.json"));
-            c["device"]=Get(phone,"device")??"Phone";c["carrier"]="";c["confirmed"]=false;
+            c["device"]=hotspot!=null?(network.Length>0?network:hotspot.Name):
+                Up(mobile)?Get(phone,"device")??"Phone":"Phone";
+            c["carrier"]="";c["confirmed"]=network.Length>0;
             c["usbError"]=mode=="None" && UsbError();
             string route=best==wi?"wifi":best==ci?"cell":best==0?null:"other";
             var total=new {down=Sum(a,c,"down"),up=Sum(a,c,"up")};
@@ -321,10 +363,17 @@ sealed class Dashboard : ServiceBase {
         if(!Monitor.TryEnter(testing))return "{\"error\":\"A test is in progress\"}";
         try {
             if(clock.Elapsed.TotalSeconds<nextTest)return "{\"error\":\"Wait a few seconds before retesting\"}";
-            var nic=Find(NetworkInterface.GetAllNetworkInterfaces(),key=="wifi"?wifi:key=="Bluetooth"?pan:usb);
+            var all=NetworkInterface.GetAllNetworkInterfaces();
+            var nic=(key=="Hotspot"||key=="Wi-Fi")?Hotspot(all,Read(Path.Combine(root,"phone.json"))):
+                Find(all,key=="wifi"?wifi:key=="Bluetooth"?pan:usb);
             if(!Up(nic))throw new IOException();
             var address=nic.GetIPProperties().UnicastAddresses.First(u=>u.Address.AddressFamily==AddressFamily.InterNetwork && !u.Address.ToString().StartsWith("169.254.")).Address;
-            bool mobile=key!="wifi";
+            if(key=="Hotspot"||key=="Wi-Fi") {
+                string profile=WifiProfile(nic.GetIPProperties().GetIPv4Properties().Index);
+                if(profile.Length==0 || PhoneProfile(profile,Read(Path.Combine(root,"phone.json")))!=(key=="Hotspot"))
+                    throw new IOException();
+            }
+            bool mobile=key!="wifi" && key!="Wi-Fi";
             object down=null,up=null;
             try{down=Transfer(address,mobile?250000:5000000,false);}catch(Exception ex){if(Environment.UserInteractive)Console.Error.WriteLine(ex.Message);}
             try{up=Transfer(address,mobile?100000:500000,true);}catch(Exception ex){if(Environment.UserInteractive)Console.Error.WriteLine(ex.Message);}
@@ -350,7 +399,7 @@ sealed class Dashboard : ServiceBase {
                     if(!lines.Any(l=>l=="Host: 127.0.0.1:"+port||l=="Host: localhost:"+port))return;
                     var parts=lines[0].Split(' ');if(parts.Length!=3)return;
                     string path=parts[1],type,code="200 OK";byte[] body;
-                    if(parts[0]=="POST" && (path=="/test/wifi"||path=="/test/Bluetooth"||path=="/test/USB") &&
+                    if(parts[0]=="POST" && (path=="/test/wifi"||path=="/test/Bluetooth"||path=="/test/USB"||path=="/test/Hotspot"||path=="/test/Wi-Fi") &&
                        lines.Any(l=>l.Equals("X-Network-Test: manual",StringComparison.OrdinalIgnoreCase)) &&
                        lines.Any(l=>l=="Origin: http://127.0.0.1:"+port||l=="Origin: http://localhost:"+port)){
                         body=Encoding.UTF8.GetBytes(TestLink(path.Substring(6)));type="application/json";

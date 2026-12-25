@@ -56,6 +56,10 @@ To update an existing service, first rebuild it with the same adapter aliases yo
 
 ### How the dashboard identifies a network
 
+**Phone hotspot on a second Wi-Fi adapter.** Use the same Windows alias in both installers. For example, include `-Phone 'Wi-Fi 2'` when installing Merge, then run `.\build\Update-Dashboard.ps1 -HotspotAdapter 'Wi-Fi 2'` as administrator after rebuilding the dashboard. This saves the alias in `phone.json`. The phone card uses the connected hotspot's Windows profile, traffic and quality while that adapter is up. USB and Bluetooth remain available when it disconnects. On a wireless adapter, the alias enables automatic classification. Both programs check the current Windows network profile. Common handset names such as Redmi 13C, Galaxy A04s and iPhone use the adapter’s mobile budget. Ordinary networks use regular Wi-Fi accounting. An unavailable profile pauses that path in Merge until Windows identifies it.
+
+A custom network name can hide a phone or resemble one. In the dashboard installation’s phone.json, the optional arrays "mobileProfiles" and "wifiProfiles" take exact Windows profile names. For example, add "mobileProfiles": ["My travel connection"] to the existing JSON object to count a renamed phone. The regular Wi-Fi list takes precedence. Limits and prior use stay attached to the adapter when it changes networks.
+
 **Wi-Fi.** The overview reads the current Windows profile for the configured Wi-Fi adapter on each status refresh. This works even when the legacy switching task is paused. Changing networks clears the five-minute chart and the Wi-Fi quality samples. The card only shows saved probes for the current profile. If Windows cannot supply a name, the card says **Wi-Fi**.
 
 **Phone.** While the dashboard polls Merge, the controller asks [IPinfo](https://ipinfo.io/org) which provider owns each eligible tether's public IP address. IPinfo sees the address. A VPN, roaming or Wi-Fi sharing can make the provider differ from the SIM operator.
@@ -86,7 +90,7 @@ Merge saves the setting in a local SQLite database using the Windows adapter ID.
 
 The installer defaults to 5 MB per day for each new phone adapter so you can test with a small allowance. To change that default, rerun the installer. Limits you've already saved on individual cards take precedence.
 
-Merge recognizes standard Wi-Fi, Bluetooth, RNDIS and common Apple tether descriptions. Use -Phone for any tether it misses. Wi-Fi counts as unmetered by default, so include a Wi-Fi adapter here if it connects to a phone hotspot. Supply all custom aliases each time you install.
+Merge recognizes standard Wi-Fi, Bluetooth, RNDIS and common Apple tether descriptions. Use -Phone for any tether it misses. Include a Wi-Fi adapter here to enable phone profile detection. Wired aliases remain forced mobile. Supply all custom aliases each time you install.
 
 The first example sets a 500 MB daily default and treats both named adapters as phones. The second sets the default to unlimited.
 
@@ -291,3 +295,15 @@ sc.exe delete OoredooDashboard
 ~~~
 
 The files and logs remain in Program Files for inspection. If a previous crash left metric 12001, compare the matching Wi-Fi route with the saved `wifi-metric.json` before restoring the previous metric. Do not change unrelated routes.
+
+### Two radios on one router
+
+For Wi-Fi adapters, the Windows scanner checks the IPv4 gateway address and its interface-specific MAC address every four seconds. Two matching entries form one group. The dashboard shows the preferred adapter and its backup. If the gateway changes or the neighbor entry is unavailable, the adapters compete independently again. Different MAC addresses can still lead to a shared internet connection, especially on mesh networks. No external IP lookup is required for grouping.
+
+When a group includes a detected phone, both radios draw on the same mobile allowance. If multiple mobile limits apply, the lowest remaining allowance wins. The controller remembers an inherited cap while the same association survives a disconnect of the other radio. That association is held in memory. The daily usage ledger persists on disk. Configure each radio that may connect to a phone independently, especially across restarts. Within a group the router prefers the higher negotiated Wi-Fi link speed. A challenger needs roughly a 20% advantage to replace the current choice. Link speed measures the local radio connection. Internet speed can be lower. The scheduler checks path health and retry exclusions before collapsing duplicates, so the backup remains available on failure. Other routers continue participating. Existing flows retain their paths. Use matching versions of the controller and both native routers when upgrading.
+
+### Adaptive routing and download retries
+
+New TCP connections use current load, measured throughput, recent TCP connect times and retryable dial failures. The scheduler tracks bursts to the same destination for one second. It limits how strongly throughput affects the choice so a second healthy link can take part. Failure penalties halve every 15 seconds. Existing connections keep their original path. The router cannot detect every server response timeout inside TLS.
+
+Merge Download retries a failed byte range up to twice. A random worker identifier sent only to the local CONNECT proxy lets it prefer another eligible adapter on reconnect. A sole usable adapter can still retry. Each response must match the original strong ETag and requested range. The proxy never replays browser traffic, uploads or arbitrary HTTPS requests. Phone quotas still apply.

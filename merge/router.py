@@ -60,7 +60,7 @@ class Router:
             row,b=link.row,link.budget
             left=b.refresh() if b else None
             name=row["name"]
-            paths.append(dict(Name=name,Index=row["index"],IP=row["ip"],
+            paths.append(dict(Name=name,Group=self.pool.group(link),Index=row["index"],IP=row["ip"],
                               Key=b.key if b else "",Epoch=f"{b.day}/{b.limit}" if b else "",
                               Remaining=-1 if left is None else left))
             stat=stats.get(name)

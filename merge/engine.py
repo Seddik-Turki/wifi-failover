@@ -1,6 +1,8 @@
 """Local HTTPS CONNECT scheduler. Python 3.11+, no third-party packages."""
 import asyncio as aio
 import contextlib
+from collections import OrderedDict
+import re
 import datetime
 import hashlib
 import hmac
@@ -243,45 +245,122 @@ class Pool:
         self.total = [0, 0]
         self.ready = aio.Event()
         self.router = Router(self)
+        self.tunnels = OrderedDict()
+        self.preferred = {}
+        self.associations = {}
 
     def update(self, rows):
         links = {}
+        # If two radios reach the same phone, both must debit one budget,
+        # even when just one adapter was configured for hotspot detection.
+        rows = list(rows)
+        owners = {}
+        associations = {}
+        def identity(row):
+            return (row["id"],row["index"],row["ip"],row.get("profile"),row.get("gatewayIP"))
         for row in rows:
-            key = row['id'], row['index'], row['ip'], row['name'], row['kind']
+            gateway = row.get("gateway")
+            old, inherited = self.associations.get(identity(row),(None,None))
+            # Keep a shared cap if the other radio disappears. A neighbor
+            # cache miss alone is not proof of a change of network.
+            if inherited and gateway and gateway!=old:
+                inherited = None
+            if inherited:
+                associations[identity(row)] = (old,inherited)
+            candidates = [row["id"]] if row["kind"]=="Phone" else []
+            if inherited:
+                candidates.append(inherited)
+            if not gateway:
+                continue
+            for candidate in candidates:
+                budget = self.ledger.phone(hashlib.sha256(candidate.encode()).hexdigest())
+                left = budget.refresh()
+                rank = (left is None, left or 0, candidate)
+                if gateway not in owners or rank < owners[gateway]:
+                    owners[gateway] = rank
+        for row in rows:
+            owner = row["id"]
+            gateway = row.get("gateway")
+            if gateway in owners:
+                owner = owners[gateway][2]
+                associations[identity(row)] = (gateway,owner)
+            if identity(row) in associations:
+                owner = associations[identity(row)][1]
+                row = dict(row,kind="Phone")
+            key = owner, row['id'], row['index'], row['ip'], row['name'], row['kind'], row.get('profile')
             link = self.links.get(key)
             if link:
                 link.update(row, time.monotonic())
             else:
                 link = Link(row)
                 if link.mobile:
-                    link.budget = self.ledger.phone(hashlib.sha256(row["id"].encode()).hexdigest())
+                    link.budget = self.ledger.phone(hashlib.sha256(owner.encode()).hexdigest())
                     link.restore_provider()
             links[key] = link
         for key in self.links.keys() - links.keys():
             self.links[key].detached = True
         self.links = links
+        self.associations = associations
+        # A short-lived preference prevents rate negotiation jitter from
+        # flipping the selected radio. Missing evidence always ungroups.
+        preferred = {}
+        groups = {}
+        for link in links.values():
+            gateway = link.row.get("gateway")
+            if gateway:
+                groups.setdefault(gateway, []).append(link)
+        for gateway, group in groups.items():
+            if len(group)<2:
+                continue
+            previous = self.preferred.get(gateway)
+            def score(link):
+                rate = max(1, link.row.get("linkMbps",0))
+                return (not link.mobile, rate*(1.2 if link is previous else 1), -link.row["index"])
+            preferred[gateway] = max(group, key=score)
+        self.preferred = preferred
         self.ready.set()
+
+    def group(self, link):
+        primary = self.preferred.get(link.row.get("gateway"))
+        return primary.row["name"] if primary else ""
+
+    def role(self, link):
+        group = self.group(link)
+        if not group:
+            return ""
+        return "Preferred" if group==link.row["name"] else "Backup"
+
+    def distinct(self, candidates):
+        winners = {}
+        for link in candidates:
+            key = self.group(link) or link.row["name"]
+            if key not in winners or link.row["name"]==key:
+                winners[key] = link
+        return list(winners.values())
 
     def eligible(self, link):
         return not link.mobile or link.budget.refresh() != 0
 
-    def choose(self, tried):
+    def choose(self, tried, avoid=None):
         candidates = [x for x in self.links.values() if x not in tried and self.eligible(x)]
         if not candidates:
             raise ConnectionError("No usable path")
         candidates = [x for x in candidates if x.until <= time.monotonic()] or candidates
+        candidates = self.distinct(candidates)
+        alternatives = [x for x in candidates if x.row["id"] != avoid]
+        candidates = alternatives or candidates
         for x in candidates:
             x.credit += x.weight()
         chosen = max(candidates, key=lambda x: x.credit)
         chosen.credit -= sum(x.weight() for x in candidates)
         return chosen
 
-    async def dial(self, addresses):
-        if self.router.child and self.router.fresh("app"):
+    async def dial(self, addresses, avoid=None):
+        if avoid is None and self.router.child and self.router.fresh("app"):
             return await self.router.dial(addresses)
         tried = set()
         while True:
-            link = self.choose(tried)
+            link = self.choose(tried, avoid)
             tried.add(link)
             link.active += 1
             try:
@@ -317,13 +396,23 @@ class Pool:
     async def proxy(self, reader, writer):
         link = remote = None
         try:
-            method, target, _ = await request(reader)
+            method, target, headers = await request(reader)
             host = urlsplit("//"+target)
             if (method != "CONNECT" or host.port != 443 or not host.hostname or
                     host.username is not None or host.path or host.query or host.fragment):
                 raise ValueError()
             addresses = await resolve(host.hostname)
-            link, (upstream, remote) = await self.dial(addresses)
+            # A worker reuses this opaque local CONNECT token on a broken range.
+            # The proxy never inspects or replays application data.
+            token = headers.get("x-merge-worker", "")
+            if not re.fullmatch("[0-9a-f]{32}", token):
+                token = None
+            link, (upstream, remote) = await self.dial(addresses, self.tunnels.get(token))
+            if token:
+                self.tunnels[token] = link.row["id"]
+                self.tunnels.move_to_end(token)
+                if len(self.tunnels) > 512:
+                    self.tunnels.popitem(last=False)
             writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             async with aio.TaskGroup() as tasks:
                 sending = tasks.create_task(self.pump(reader, remote, link, 1))
@@ -375,6 +464,7 @@ class Pool:
         mode=self.router.mode
         return dict(ready=self.ready.is_set(), history=self.history, total=self.total, engine=mode,
                     links=[dict(name=x.row['name'], kind=x.row['kind'], quality=x.row['quality'],
+                                role=self.role(x), linkMbps=x.row.get("linkMbps",0),
                                 carrier=x.carrier(), health=self.router.health.get((mode,x.row["name"])),
                                 active=x.active+(getattr(x,"tun_active",0) if mode=="system" else 0),
                                 down=x.down, up=x.up, speed=x.speed,
@@ -430,7 +520,7 @@ class Pool:
                     raise ValueError()
                 budget.set_limit(data["mb"])
                 body, mime = json.dumps(budget.status()).encode(), "application/json"
-            elif method == "POST" and path in ("/test/wifi","/test/USB","/test/Bluetooth"):
+            elif method == "POST" and path in ("/test/wifi","/test/USB","/test/Bluetooth","/test/Hotspot","/test/Wi-Fi"):
                 if origin != f"http://{LOCAL}:{UI}" or headers.get("x-network-test") != "manual":
                     raise ValueError()
                 body = await aio.to_thread(service_request,path,True)

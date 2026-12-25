@@ -10,17 +10,18 @@ let mobileLinks = [];
 let testing = false;
 const tests = {};
 const testButtons = [...document.querySelectorAll("[data-test]")];
-const identity = (k,info) => k === "wifi" ? info?.name : info?.transport;
+const identity = (k,info) => k === "wifi" ? info?.name : JSON.stringify([info?.transport,info?.adapter,info?.device]);
 function displayTests() {
   for (const button of testButtons) {
     const k = button.dataset.test, info = current?.links?.[k], test = tests[k];
     const same = test && test.id === identity(k,info);
     const status = byId(k+"-test");
-    const size = k==="wifi" ? "5.5 MB" : "350 kB";
+    const regular = k==="wifi" || info?.transport==="Wi-Fi";
+    const size = regular ? "5.5 MB" : "350 kB";
     button.disabled = testing || !info?.connected || !fresh(current.sampledAt,18000);
     button.textContent = same && test.pending ? "Testing…" : "Test speed";
     button.title = "Cloudflare download and upload · " + size + " plus overhead";
-    status.textContent = same ? test.text : size + (k==="wifi" ? " · Cloudflare" : " · Mobile data");
+    status.textContent = same ? test.text : size + (regular ? " · Cloudflare" : " · Mobile data");
     status.title = same ? test.detail || "" : button.title;
   }
 }
@@ -179,13 +180,16 @@ function render(data) {
   const ready = fresh(data.sampledAt, 18000);
   const phone = data.links?.cell;
   labels.wifi = data.links?.wifi?.name || "Wi-Fi";
-  const matching = mobileLinks.filter(x => phone?.adapter ? x.name===phone.adapter : x.kind===phone?.transport);
+  const regular = phone?.transport==="Wi-Fi";
+  const matching = regular ? [] : mobileLinks.filter(x => phone?.adapter ? x.name===phone.adapter : x.kind===phone?.transport);
   const carrier = phone?.connected && matching.length===1 ? matching[0].carrier : "";
   labels.cell = [phone?.device || "Phone",carrier].filter(Boolean).join(" · ");
-  byId("cell-name").title = carrier ? "Detected via the tether’s public internet address" : "Carrier unavailable";
+  byId("cell-name").title = regular ? "Detected from the Windows network name. Custom phone names need a mobileProfiles entry in phone.json." : carrier ? "Detected via the tether’s public internet address" : "Carrier unavailable";
   byId("stamp").textContent = ready ? eventTime.format(new Date(data.sampledAt)) : "";
-  const transport = phone?.transport === "Bluetooth" ? "Bluetooth" : phone?.connected ? "USB" : "Phone";
-  byId("transport").textContent = transport === "Bluetooth" ? "Bluetooth PAN" : transport + " tethering";
+  const transport = phone?.connected ? phone.transport || "Phone" : "Phone";
+  byId("transport").textContent = regular ? "Wi-Fi · "+phone.adapter : transport === "Hotspot" ? "Wi-Fi hotspot · "+phone.adapter :
+    transport === "Bluetooth" ? "Bluetooth PAN" : transport + " tethering";
+  byId("usage-label").parentElement.hidden = regular;
   byId("usage-label").textContent = "Phone data observed";
   byId("usage-label").title = "Traffic between dashboard readings since the service started. Includes upload and download.";
   for (const key of ["wifi","cell"]) {
@@ -202,7 +206,7 @@ function render(data) {
     showQuality(link, ready && info?.connected ? info.quality : null);
     const primary = !system && ready && data.route === link;
     setStatus(`${link}-status`, !ready ? "Checking" : primary ? "Default route" : info?.connected ? "Link up" : "Disconnected", primary);
-    if (link === "cell" && ready && !phone?.confirmed && phone?.device) {
+    if (link === "cell" && ready && phone?.connected && !regular && transport!=="Hotspot" && !phone.confirmed && phone.device && phone.device!=="Phone") {
       byId("cell-status").textContent += " · Saved name";
     }
     rate(`${link}-down`, ready ? info?.down : null,info?.received,info?.seconds);
@@ -216,8 +220,10 @@ function render(data) {
   const warning = ready && phone?.usbError;
   byId("cell-probe").classList.toggle("warning", Boolean(warning));
   if (warning) byId("cell-probe").textContent = "Windows can’t identify a USB device. Try another data cable or port.";
-  else if (ready && !phone?.connected) byId("cell-probe").textContent = "Join your phone’s Bluetooth PAN in Windows Settings or connect USB tethering.";
-  else if (ready && phone?.confirmed && !phone.carrier) byId("cell-probe").textContent = "Mobile provider unavailable";
+  else if (ready && !phone?.connected) byId("cell-probe").textContent = "Connect your phone hotspot, Bluetooth PAN or USB tether.";
+  else if (ready && regular && !phone.counterError) byId("cell-probe").textContent = "Wi-Fi profile · Mobile quota inactive";
+  else if (ready && transport==="Hotspot" && !phone.counterError) byId("cell-probe").textContent =
+    matching.length===1 && matching[0].health ? "Hotspot connectivity · "+matching[0].health : "Connected to hotspot";
   const both = busy.length === 2;
   setStatus("combined-status", !ready ? "Checking" : both ? "Both carrying traffic" : busy.length ? busy[0] === "wifi" ? "Wi-Fi traffic" : transport + " traffic" : "Idle", both);
   rate("total-down", ready ? data.total?.down : null);
@@ -415,6 +421,7 @@ function renderMerge(data) {
   const changed = JSON.stringify(previous)!==JSON.stringify(mobileLinks.map(x=>[x.name,x.kind,x.carrier]));
   if (quotaDialog.open) {
     const entry = data?.links?.find(x=>x.quota?.key===quotaKey);
+    if (!entry && data?.ready) quotaDialog.close();
     if (entry) {
       updateUsage(entry.quota);
       previewLimit();
@@ -436,22 +443,24 @@ function renderMerge(data) {
     byId("merge-summary").textContent = data ? "Waiting for adapters" : "Merge offline · Limits unavailable";
     return;
   }
-  const phones = data.links.filter(x => x.quota);
+  const phones = [...new Map(data.links.filter(x=>x.quota).map(x=>[x.quota.key,x])).values()];
   const usage = phones.reduce((total,x) => total+x.quota.used,0);
-  byId("merge-usage").textContent = "Connected phones today · "+volume(usage);
+  byId("merge-usage").textContent = phones.length ? "Connected phones today · "+volume(usage) : "No mobile links";
   const pair = rates => "↓ "+rates[0].toFixed(2)+"   ↑ "+rates[1].toFixed(2)+" Mbps";
   const rates = pair(data.history.at(-1) || [0,0]);
   const engineName = {system:"net-merge · System-wide",app:"net-merge · Proxy apps",fallback:"Local proxy · Recovering"};
-  byId("merge-summary").textContent = (engineName[data.engine]||"Merge")+" · "+data.links.filter(x=>x.active).length+" of "+data.links.length+" in use · "+rates;
+  const preferred = data.links.filter(x=>x.role==="Preferred").map(x=>x.name);
+  const shared = preferred.length ? " · Shared router · Prefer "+preferred.join(", ") : "";
+  byId("merge-summary").textContent = (engineName[data.engine]||"Merge")+shared+" · "+data.links.filter(x=>x.active).length+" of "+data.links.length+" in use · "+rates;
   byId("merge-total").textContent = "Last 90 s · Download (mint) / upload (blue) · "+rates+
     " · Session ↓ "+volume(data.total[0])+" ↑ "+volume(data.total[1]);
   mergeChart(data.history);
   for (const phone of phones) {
     limits.append(limitButton(phone,false));
     const primary = current?.links?.cell;
-    const match = primary?.adapter ? phone.name === primary.adapter :
+    const match = primary?.adapter ? data.links.some(x=>x.quota?.key===phone.quota.key && x.name===primary.adapter) :
       primary?.connected && phone.kind===primary.transport && phones.filter(x=>x.kind===phone.kind).length===1;
-    if (!match) continue;
+    if (!match || primary?.transport==="Wi-Fi") continue;
     const q = phone.quota;
     cell.hidden = false;
     cell.append(limitButton(phone,true),volume(q.used)+" today · "+
@@ -466,6 +475,7 @@ function renderMerge(data) {
       article.append(item);
     };
     line("strong",[x.name,x.kind,x.carrier,x.state==="Limit reached"?x.state:x.health||x.state].filter(Boolean).join(" · "));
+    if (x.role) line("p",x.role+" · Shared router"+(x.linkMbps ? " · "+x.linkMbps+" Mbps Wi-Fi link" : ""));
     line("p","Merge "+pair(x.speed)+" · "+x.active+" flows");
     line("p","Since connection ↓ "+volume(x.down)+" ↑ "+volume(x.up));
     if (x.physical.every(v=>v!=null)) line("p","Adapter "+pair(x.physical));

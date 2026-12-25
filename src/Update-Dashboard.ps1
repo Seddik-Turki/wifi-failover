@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference='Stop'
+﻿param([string]$HotspotAdapter)
+$ErrorActionPreference='Stop'
 $base=Join-Path $env:ProgramFiles 'Ooredoo Automatic Switch'
 $dest=Join-Path $base 'Dashboard'
 $backup=Join-Path $base 'Dashboard.previous'
@@ -13,9 +14,17 @@ foreach($name in $files) {
   Copy-Item -LiteralPath (Join-Path $dest $name) -Destination $backup -Force
 }
 $log=Join-Path $base 'dashboard-update.log'
+$config=Join-Path $dest 'phone.json'
+$hadConfig=Test-Path -LiteralPath $config
+if($HotspotAdapter){
+  $phone=if($hadConfig){Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json}else{[pscustomobject]@{}}
+  if($hadConfig){Copy-Item -LiteralPath $config -Destination $backup -Force}
+  $phone | Add-Member -NotePropertyName hotspotAdapter -NotePropertyValue $HotspotAdapter -Force
+}
 "Update $(Get-Date -Format o)" | Set-Content $log
 try {
   Stop-Service OoredooDashboard
+  if($HotspotAdapter){$phone | ConvertTo-Json | Set-Content -LiteralPath $config -Encoding UTF8}
   foreach($name in $files) {
     Copy-Item -LiteralPath (Join-Path $source $name) -Destination $dest -Force
   }
@@ -32,6 +41,10 @@ try {
 } catch {
   $_.Exception.Message | Add-Content $log
   Stop-Service OoredooDashboard -ErrorAction SilentlyContinue
+  if($HotspotAdapter){
+    if($hadConfig){Copy-Item -LiteralPath (Join-Path $backup 'phone.json') -Destination $config -Force}
+    elseif(Test-Path -LiteralPath $config){Remove-Item -LiteralPath $config}
+  }
   foreach ($name in $files){
     if($name -eq 'favicon.svg' -and !$hadIcon){
       Remove-Item -LiteralPath (Join-Path $dest $name) -ErrorAction SilentlyContinue

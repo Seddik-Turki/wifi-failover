@@ -114,7 +114,7 @@ function render(data){
   const [down,up]=data.history.at(-1)||[null,null];
   $('#down').textContent=fmt(down);$('#up').textContent=fmt(up);
   $('#total').textContent='Session ↓ '+mb(data.total[0])+' MB   ↑ '+mb(data.total[1])+' MB';
-  const phones=links.filter(l=>l.quota);
+  const phones=[...new Map(links.filter(l=>l.quota).map(l=>[l.quota.key,l])).values()];
   $('#used').textContent=mb(phones.reduce((n,l)=>n+l.quota.used,0));
   $('#limit').textContent=phones.length+' phone'+(phones.length===1?'':'s')+' connected · '+phones.filter(l=>l.quota.limit==null).length+' unlimited';
   $('#limits').replaceChildren(...phones.map(l=>{
@@ -131,7 +131,7 @@ function render(data){
     const put=(s,t)=>card.querySelector(s).textContent=t;
     put('strong',l.quota?[l.kind==='Phone'?'Phone':l.kind+' phone',l.name,l.carrier].filter(Boolean).join(' · '):l.name);put('.pill',l.state);
     const q=l.quality||{};
-    put('.meta',l.kind+' · '+l.active+' tunnels · '+(q.error?'Ping unavailable':(q.samples||0)+' samples'));
+    put('.meta',l.kind+(l.role?' · Shared router · '+l.role:'')+' · '+l.active+' tunnels · '+(q.error?'Ping unavailable':(q.samples||0)+' samples'));
     card.querySelectorAll('b').forEach((b,i)=>b.textContent=fmt(l.speed[i]));
     card.querySelectorAll('.stats strong').forEach((b,i)=>b.textContent=unit([q.ping,q.jitter,q.loss][i],i===2?'%':'ms'));
     put('.details','Adapter ↓ '+fmt(l.physical[0])+'   ↑ '+fmt(l.physical[1])+' Mbps');

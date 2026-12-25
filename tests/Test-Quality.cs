@@ -17,6 +17,16 @@ class TestQuality {
     static void Main(){
         if(Dashboard.WifiProfile(-1)!="")throw new Exception("Disconnected Wi-Fi retained a name");
         if(Dashboard.WifiProfile(Int32.MaxValue)!="")throw new Exception("Unrelated network selected");
+        var settings = new Dictionary<string,object>();
+        foreach(string name in new[]{"Redmi 13C","Galaxy A04s2684","iPhone","Pixel 8","AndroidAP1234","OPPO A15"})
+            if(!Dashboard.PhoneProfile(name,settings))throw new Exception("Missed hotspot "+name);
+        foreach(string name in new[]{"","Home_5G","MAXBOX5G_1234","Cafe","Galaxy Cafe","Office"})
+            if(Dashboard.PhoneProfile(name,settings))throw new Exception("False mobile match "+name);
+        settings["mobileProfiles"]=new[]{"Custom"};
+        settings["wifiProfiles"]=new[]{"Redmi 13C"};
+        if(!Dashboard.PhoneProfile("Custom",settings)||Dashboard.PhoneProfile("Redmi 13C",settings))
+            throw new Exception("Profile overrides failed");
+        Console.WriteLine("Passed hotspot classification and profile overrides.");
         Check(new int?[]{},null,null,null);
         Check(new int?[]{44},44,null,0);
         Check(new int?[]{40,60,50},50,15,0);

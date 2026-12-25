@@ -1,0 +1,128 @@
+--- a/internal/engine/sched.go
++++ b/internal/engine/sched.go
+@@ -40,6 +40,7 @@
+ 
+ // Slot is a NIC plus its live counters. Counters are atomic so the data path never takes a lock.
+ type Slot struct {
++	quality [2]pathQuality
+ 	Name  string
+ 	key   string
+ 	index atomic.Int64 // the OS interface index, refreshed by Update; read it with Index
+@@ -186,6 +187,8 @@
+ // discounts idle TCP sockets; static mode
+ // retains weighted least-open-flows. Data transfer accounting stays lock-free.
+ type Scheduler struct {
++	gatewayGroups map[string]string
++	Adaptive bool // set before starting workers
+ 	mu       sync.Mutex
+ 	slots    []*Slot
+ 	auto     bool
+@@ -273,7 +276,13 @@
+ // ones (a tether plugged in later), and drops vanished ones once their last flow ends. Adapters are
+ // keyed by name.
+ func (s *Scheduler) Update(nics []nics.Nic) {
+-	s.mu.Lock()
++    s.UpdateGrouped(nics, nil)
++}
++
++// UpdateGrouped takes ownership of groups along with this NIC snapshot.
++func (s *Scheduler) UpdateGrouped(nics []nics.Nic, groups map[string]string) {
++    s.mu.Lock()
++    s.gatewayGroups = groups
+ 	defer s.mu.Unlock()
+ 	for _, sl := range s.slots {
+ 		sl.present = false
+@@ -301,6 +310,7 @@
+ 			// Back under another interface index. The OS byte counters belong to the old one, so
+ 			// start the link-rate baseline over.
+ 			found.index.Store(idx)
++			found.quality = [2]pathQuality{}
+ 			found.linkPrimed = false
+ 		}
+ 		found.phone.Store(n.Phone)
+@@ -314,6 +324,7 @@
+ 				changed = !old.ip6.Equal(na.ip6)
+ 			}
+ 			if changed {
++				found.quality[f] = pathQuality{}
+ 				found.state[f] = stateUnknown
+ 				found.lastProbe[f], found.downUntil[f] = time.Time{}, time.Time{}
+ 				found.suspectWait[f] = 0
+@@ -514,7 +525,7 @@
+ 
+ // AcquireFor picks a NIC that has an address of the given family.
+ func (s *Scheduler) AcquireFor(f Family, skip map[string]struct{}) *Slot {
+-	return s.acquire(f, skip, 0)
++	return s.acquire(f, skip, 0, "")
+ }
+ 
+ // AcquireUDP is AcquireFor for a new UDP socket of the application whose own port is appPort.
+@@ -522,11 +533,11 @@
+ // that link: they are the same game reaching a new peer, relay or voice server, which would
+ // otherwise go out through another link with another public address and latency.
+ func (s *Scheduler) AcquireUDP(f Family, skip map[string]struct{}, appPort uint16) *Slot {
+-	return s.acquire(f, skip, appPort)
++	return s.acquire(f, skip, appPort, "")
+ }
+ 
+ // acquire picks a NIC for a new flow. appPort is the UDP application's port, or 0.
+-func (s *Scheduler) acquire(f Family, skip map[string]struct{}, appPort uint16) *Slot {
++func (s *Scheduler) acquire(f Family, skip map[string]struct{}, appPort uint16, target string) *Slot {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	now := s.now()
+@@ -572,10 +583,15 @@
+ 				pool = free
+ 			}
+ 		}
++		pool = s.distinctGateways(pool)
+ 		pool = s.standby(pool, f)
+ 		// Random start so ties don't resonate with the arrival pattern (a rotating counter can
+ 		// lock onto e.g. "every third flow is a short DNS-like one" and starve an adapter).
+ 		start := rand.IntN(len(pool))
++		peak := 0.0
++		if s.Adaptive && target != "" {
++			for _, sl := range pool { peak = math.Max(peak, sl.weight[f]) }
++		}
+ 		bestScore := math.Inf(1)
+ 		for i := range pool {
+ 			sl := pool[(start+i)%len(pool)]
+@@ -583,11 +599,14 @@
+ 			if s.auto {
+ 				load = sl.busy(f)
+ 			}
+-			if score := float64(load+1) / sl.weight[f]; score < bestScore {
++			score := float64(load+1) / sl.weight[f]
++			if peak > 0 { score = sl.quality[f].cost(now, target, load, sl.weight[f]/peak) }
++			if score < bestScore {
+ 				best, bestScore = sl, score
+ 			}
+ 		}
+ 	}
++	if s.Adaptive && target != "" { best.quality[f].pick(now, target) }
+ 	best.active.Add(1)
+ 	best.actF[f].Add(1)
+ 	best.total.Add(1)
+--- a/internal/engine/balancer.go
++++ b/internal/engine/balancer.go
+@@ -144,7 +144,7 @@
+ 		rep, lastErr = repNetUnreachable, errors.New("no usable IPv6 adapter")
+ 	}
+ 	for {
+-		sl := b.S.AcquireFor(f, tried)
++		sl := b.S.acquire(f, tried, 0, net.JoinHostPort(host, strconv.Itoa(port)))
+ 		if sl == nil {
+ 			return nil, nil, f, &dialError{rep: rep, err: lastErr}
+ 		}
+@@ -155,7 +155,11 @@
+ 			Timeout:   b.ConnectTimeout,
+ 			KeepAlive: b.S.keepAlive(sl),
+ 		}
++		started := time.Now()
+ 		conn, err := d.DialContext(ctx, network, net.JoinHostPort(host, strconv.Itoa(port)))
++		if b.S.Adaptive && ctx.Err() == nil && (err == nil || classify(err).retry) {
++			b.S.observe(sl, f, time.Since(started), err != nil)
++		}
+ 		if err == nil {
+ 			return conn, sl, f, nil
+ 		}
